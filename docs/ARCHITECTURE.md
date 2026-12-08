@@ -169,6 +169,7 @@ See [PROTOCOL.md](PROTOCOL.md) for Aura's port-8099 contract behind these endpoi
 | `GET` | `/api/aura/paired` | — | Whether the bridge holds a pairing token, plus `AURA_LINK`. |
 | `POST` | `/api/aura/pair` | `{name}` | Requests pairing on the TV; blocks up to 100 s while the 90 s TV prompt is open. |
 | `GET` | `/api/aura/state` | — | Proxies Aura's screen, playback, lyrics-face, and queue snapshot. |
+| `GET` | `/api/aura/smart-playlists` | `?id=` optional | Aura's own rule-based playlists; with `id`, the tracks of one. Empty with an Aura that has none. |
 | `POST` | `/api/aura/control` | `{action, position?, index?, on?, mode?}` | Proxies semantic playback controls (`play`, `pause`, `playpause`, `next`, `prev`, `seek`, `skip`, `shuffle`, `repeat`). |
 | `POST` | `/api/aura/navigate` | `{screen, itemId?}` | Moves Aura to a screen or item detail view. |
 | `POST` | `/api/aura/input` | `{key}` | Dispatches in-app D-pad keys (`up`, `down`, `left`, `right`, `center` → `select`, `back`, `home`, `playpause`). |

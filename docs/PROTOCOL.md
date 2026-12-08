@@ -56,6 +56,19 @@ Parameters are passed as URL query strings, not JSON bodies.
 - `repeat`: `0` none, `1` one, `2` all. `queue` is capped at 300 entries; `queueIndex` is the
   player's real index and can point past the returned list.
 
+### `GET /smart-playlists` and `GET /smart-playlists?id=<id>`
+
+Playlists made of rules, which exist only in Aura. Only Aura versions that have them answer; the others
+return `404`, which the bridge turns into an empty list.
+
+```json
+{ "playlists": [{ "id": "smart:favorites", "name": "Favourites", "covers": [{ "itemId": "…", "tag": "…" }] }] }
+{ "id": "smart:favorites", "name": "Favourites", "tracks": [{ "id": "…", "title": "Vanessa", "artist": "…" }] }
+```
+
+Track and cover ids are Jellyfin's. The rules are evaluated on every request, so a random playlist changes
+order each time: play the list you showed. An unknown id returns `404`, a library index that is not ready `503`.
+
 ### `POST /navigate?screen=<name>&itemId=<id>`
 
 Moves the TV. `screen` uses the same vocabulary as above (default `home`); `itemId` is required
