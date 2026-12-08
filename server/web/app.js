@@ -1000,8 +1000,10 @@ function smartCard(p) {
 }
 
 function renderPlaylistGrid(items) {
+  const favorites = items.filter(p => p.UserData?.IsFavorite);
+  const others = items.filter(p => !p.UserData?.IsFavorite);
   $('libraryBody').innerHTML = items.length || state.smart.length
-    ? `<div class="albums">${state.smart.map(smartCard).join('')}${items.map(playlistCard).join('')}</div>`
+    ? `<div class="albums">${[...favorites.map(playlistCard), ...state.smart.map(smartCard), ...others.map(playlistCard)].join('')}</div>`
     : `<div class="muted small">${tr('No playlists.')}</div>`;
 }
 
