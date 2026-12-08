@@ -383,7 +383,11 @@ async function refreshTargets() {
   ]);
 
   const sessions = sessionsRes && sessionsRes.ok ? await sessionsRes.json() : [];
-  state.link.ownEndpoint = sessions.find(s => s.DeviceId === state.deviceId)?.RemoteEndPoint || '';
+  const own = sessions.find(s => s.DeviceId === state.deviceId);
+  state.link.ownEndpoint = own?.RemoteEndPoint || '';
+  // A Quick Connect session has no address until a request that concerns the
+  // session itself arrives; browsing and polling do not count.
+  if (own && !own.RemoteEndPoint) api('/Sessions/Capabilities', { method: 'POST' }).catch(() => {});
   state.sessions = sessions
     .filter(s => s.Client === 'Aura' && s.SupportsRemoteControl)
     .sort((a, b) => scoreAura(b) - scoreAura(a))

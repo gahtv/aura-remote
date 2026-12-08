@@ -547,6 +547,19 @@ test('behind NAT the linked TV is still reached over the mirror link', async () 
   assert.equal(app.run(`targetRoute()`), 'link');
 });
 
+test('a browser session without an address makes itself known to Jellyfin', async () => {
+  const app = loadApp();
+  const announced = () => app.jellyfinCalls().filter(c => c.url.endsWith('/Sessions/Capabilities')).length;
+  const own = { Id: 'me', Client: 'Aura Remote', DeviceId: app.run(`state.deviceId`), RemoteEndPoint: null };
+  app.respondWith('/api/targets', { targets: [] });
+  app.respondWith('/Sessions', [own]);
+  await app.run(`refreshTargets()`);
+  assert.equal(announced(), 1);
+  own.RemoteEndPoint = '172.28.0.1';
+  await app.run(`refreshTargets()`);
+  assert.equal(announced(), 1);
+});
+
 test('lyrics with word cues highlight the sung part of the current line', async () => {
   const app = loadApp();
   app.respondWith('/Audio/', { Lyrics: [
