@@ -1,0 +1,43 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { dictionaries, pickLanguage, tr, use, ATTRIBUTES } = require('../server/web/i18n.js');
+
+const read = file => fs.readFileSync(path.join(__dirname, '..', 'server', 'web', file), 'utf8');
+
+function textsInCode() {
+  return [...read('app.js').matchAll(/\btr\((?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")/g)].map(m => m[1] ?? m[2]);
+}
+
+function textsInPage() {
+  const body = read('index.html').split('<body>')[1].replace(/<!--[\s\S]*?-->/g, '').replace(/<script[\s\S]*?<\/script>/g, '');
+  const attributes = ATTRIBUTES.flatMap(a => [...body.matchAll(new RegExp(` ${a}="([^"]+)"`, 'g'))].map(m => m[1]));
+  return [...body.replace(/<[^>]*>/g, '\n').split('\n').map(s => s.trim()), ...attributes]
+    .filter(s => /[a-z]{2}/i.test(s) && !s.startsWith('http') && !['Aura', 'Remote'].includes(s));
+}
+
+for (const [language, texts] of Object.entries(dictionaries)) {
+  test(`${language} translates every text, keeps its placeholders and has no leftovers`, () => {
+    const used = new Set([...textsInCode(), ...textsInPage(), 'Remote']);
+    assert.deepEqual([...used].filter(text => !(text in texts)), []);
+    assert.deepEqual(Object.keys(texts).filter(text => !used.has(text)), []);
+    const holes = text => (text.match(/\{\w+\}/g) || []).sort();
+    for (const [english, translated] of Object.entries(texts)) assert.deepEqual(holes(translated), holes(english), english);
+  });
+}
+
+test('the first language with a translation wins, and English is one', () => {
+  assert.equal(pickLanguage(['it-IT', 'en']), 'it');
+  assert.equal(pickLanguage(['en-GB', 'it']), 'en');
+  assert.equal(pickLanguage(['xx', 'it']), 'it');
+  assert.equal(pickLanguage([undefined]), 'en');
+});
+
+test('values are filled in as they are, and unknown text stays English', () => {
+  use('it');
+  assert.equal(tr('Using {device}', { device: '$& {n}' }), 'In uso: $& {n}');
+  assert.equal(tr('Not translated {n}', { n: 2 }), 'Not translated 2');
+  use('en');
+  assert.equal(tr('Using {device}', { device: 'TV' }), 'Using TV');
+});
