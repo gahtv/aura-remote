@@ -434,7 +434,8 @@ function renderTargetLabel() {
   const el = $('targetState');
   const t = state.target;
   if (!t) { el.textContent = 'no target'; el.classList.remove('live'); return; }
-  el.textContent = `${t.kind === 'aura' ? 'Aura' : 'Cast'} · ${t.label}${t.emulator ? ' (emu)' : ''}`;
+  // The bar is narrow: the name counts, and Aura is what this remote is for.
+  el.textContent = `${t.kind === 'aura' ? '' : 'Cast · '}${t.label}${t.emulator ? ' (emu)' : ''}`;
   el.classList.toggle('live', t.kind === 'aura');
   renderMirrorBtn();
 }
@@ -1361,13 +1362,22 @@ function navigateTV(screen, itemId) {
 
 /* ---------------- views ---------------- */
 
+// The views share the window's scroll position: each one keeps its own.
+const viewScroll = {};
+
 function setView(view) {
+  const previous = state.view;
+  if (previous !== view) viewScroll[previous] = window.scrollY;
   state.view = view;
   document.querySelectorAll('.view').forEach(v => v.classList.add('hidden'));
   $(`view-${view}`).classList.remove('hidden');
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.view === view));
   if (view === 'library' && !$('libraryBody').children.length) loadLibrary();
   if (view === 'queue') renderQueue(true);
+  if (previous !== view) {
+    window.scrollTo(0, viewScroll[view] || 0);
+    if (view === 'queue') $('queueList').querySelector('.current')?.scrollIntoView({ block: 'center' });
+  }
   // "Now" in the remote is Now Playing, not Aura's Home screen. Sending 'home'
   // here kicked the TV off Now Playing, so the mirror then chased it to Home.
   if (view === 'now') navigateTV('nowplaying');

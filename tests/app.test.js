@@ -54,6 +54,8 @@ function loadApp(intercept = () => null, saved = {}, options = {}) {
     AbortController,
     URLSearchParams,
     addEventListener() {},
+    scrollY: 0,
+    scrollTo(x, y) { sandbox.scrollY = y; },
     fetch: async (url, opts = {}) => {
       const call = { url: String(url), method: opts.method || 'GET', body: opts.body };
       calls.push(call);
@@ -363,6 +365,15 @@ test('album grids preserve working covers and replace missing artwork without em
   app.respondWith('AlbumArtistIds=', { Items: albums });
   await app.run(`openArtist('artist', true)`);
   check(app.run(`$('sheetList').innerHTML`));
+});
+
+test('each view keeps its own scroll position', () => {
+  const app = loadApp();
+  app.run(`setView('library'); window.scrollY = 900`);
+  app.run(`setView('remote')`);
+  assert.equal(app.run(`window.scrollY`), 0);
+  app.run(`setView('library')`);
+  assert.equal(app.run(`window.scrollY`), 900);
 });
 
 test('transport for the linked TV goes over the mirror link', async () => {
