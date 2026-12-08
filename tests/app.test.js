@@ -437,14 +437,14 @@ test('a failed mirror skip on the linked TV does not replay its capped queue via
   assert.equal(app.jellyfinCalls().length, 0);
 });
 
-test('a jump in a long queue sends at most 150 tracks from the pick', async () => {
+test('a jump in a long queue sends at most 200 tracks from the pick', async () => {
   const app = loadApp();
   app.select('aura:s2');
   app.run(`state.queue = Array.from({ length: 400 }, (_, i) => ({ id: 'id' + i, title: '', artist: '' }))`);
   await app.run(`skipTo(10)`);
   const url = new URL(app.jellyfinCalls()[0].url);
   const ids = url.searchParams.get('itemIds').split(',');
-  assert.equal(ids.length, 150);
+  assert.equal(ids.length, 200);
   assert.equal(ids[0], 'id10');
   assert.equal(url.searchParams.get('startIndex'), '0');
 });
@@ -519,8 +519,8 @@ test('switching to the linked TV clears the D-pad warning and re-enables the Mir
 test('a jump that drops earlier tracks of a long queue says how many remain', async () => {
   const app = loadApp();
   app.select('aura:s2');
-  app.run(`state.queue = Array.from({ length: 200 }, (_, i) => ({ id: 'id' + i, title: '', artist: '' }))`);
-  await app.run(`skipTo(100)`);
+  app.run(`state.queue = Array.from({ length: 300 }, (_, i) => ({ id: 'id' + i, title: '', artist: '' }))`);
+  await app.run(`skipTo(200)`);
   assert.equal(new URL(app.jellyfinCalls()[0].url).searchParams.get('itemIds').split(',').length, 100);
   assert.equal(app.run(`$('toast').textContent`), 'Queue trimmed to the next 100 tracks');
 });
@@ -536,6 +536,61 @@ test('falling back to a Cast target on its own clears the previous TV\'s queue',
   assert.equal(app.run(`state.target.key`), 'cast:Kitchen');
   assert.equal(app.run(`state.queue.length`), 0);
   assert.equal(app.run(`state.np`), null);
+});
+
+const sentTo = app => {
+  const url = new URL(app.jellyfinCalls().find(c => c.method === 'POST').url);
+  return { ids: url.searchParams.get('itemIds').split(','), start: Number(url.searchParams.get('startIndex')) };
+};
+
+test('a track tapped in an album plays the album from there', async () => {
+  const app = loadApp();
+  app.select('aura:s1');
+  await app.run(`openAlbum('al1')`);
+  await app.run(`playSheet(1)`);
+  assert.deepEqual(sentTo(app), { ids: ['x1', 'x2'], start: 1 });
+});
+
+test('a list too long for one request is cut around the pick', async () => {
+  const cut = async (length, pick) => {
+    const app = loadApp();
+    app.select('aura:s1');
+    app.run(`state.sheetTracks = Array.from({ length: ${length} }, (_, i) => 'id' + i)`);
+    await app.run(`playSheet(${pick})`);
+    const { ids, start } = sentTo(app);
+    assert.equal(ids[start], `id${pick}`);
+    return [ids.length, ids[0], app.run(`$('toast').textContent`)];
+  };
+  assert.deepEqual(await cut(200, 199), [200, 'id0', 'Queued 200 tracks']);
+  assert.deepEqual(await cut(450, 100), [200, 'id100', 'Queued 200 of 450 tracks']);
+  assert.deepEqual(await cut(450, 440), [200, 'id250', 'Queued 200 of 450 tracks']);
+});
+
+test('the Playlists tab lists audio playlists and is remembered', async () => {
+  const app = loadApp(() => null, { lib: 'playlists' });
+  await app.run(`loadLibrary()`);
+  const params = new URL(app.jellyfinCalls()[0].url).searchParams;
+  assert.equal(params.get('IncludeItemTypes'), 'Playlist');
+  assert.equal(params.get('MediaTypes'), 'Audio');
+  assert.match(app.run(`$('libraryBody').innerHTML`), /data-playlist="x1"/);
+  assert.equal(loadApp(() => null, { lib: 'gone' }).run(`state.lib`), 'albums');
+});
+
+test('a playlist keeps its own order, also when the TV opens it, and skips videos', async () => {
+  const app = loadApp();
+  app.respondWith('/Items/p1', { Id: 'p1', Name: 'Mix', Type: 'Playlist' });
+  app.respondWith('/Playlists/p1/Items', { Items: [
+    { Id: 'b', Name: 'B', Type: 'Audio' }, { Id: 'v', Name: 'V', Type: 'Video' },
+    { Id: 'a', Name: 'A', Type: 'Audio' }, { Id: 'b', Name: 'B', Type: 'Audio' }] });
+  for (const open of [`openPlaylist('p1')`, `openAlbum('p1', true)`]) {
+    app.run(`state.sheetTracks = []`);
+    await app.run(open);
+    assert.equal(app.run(`state.sheetTracks.join()`), 'b,a,b');
+    assert.equal(app.run(`$('sheetSub').textContent`), '3 tracks');
+  }
+  app.select('aura:s1');
+  await app.run(`shuffleSheet()`);
+  assert.deepEqual(sentTo(app).ids.sort(), ['a', 'b', 'b']);
 });
 
 test('lyrics with word cues highlight the sung part of the current line', async () => {

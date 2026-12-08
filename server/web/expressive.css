@@ -99,7 +99,7 @@ main { width: 100%; max-width: 1120px; margin: 0 auto; padding: 28px 20px calc(1
 
 /* Library and queue retain the TV's 12px artwork and row shapes. */
 .segmented { gap: 4px; border-radius: 999px; margin-bottom: 16px; }
-.seg { min-width: 0; border-radius: 999px; min-height: 44px; padding: 10px 6px; }
+.seg { flex: 1 1 auto; min-width: 0; border-radius: 999px; min-height: 44px; padding: 10px 6px; }
 .seg.active { background: var(--amber); color: var(--on-accent); }
 .search-row .ic { left: 18px; width: 20px; height: 20px; }
 #search { background: var(--card-hi); border-color: transparent; border-radius: 999px; min-height: 56px; padding: 14px 20px 14px 50px; }

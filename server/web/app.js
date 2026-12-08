@@ -13,6 +13,8 @@ const POLL_MS = 2000;
 const ATMOS_TTL_MS = 24 * 60 * 60 * 1000;
 const TV_HINT = /streamer|android tv|shield|\btv\b/i;
 
+const LIB_TABS = ['albums', 'artists', 'playlists', 'tracks', 'recent'];
+
 const $ = id => document.getElementById(id);
 
 const store = {
@@ -40,7 +42,7 @@ const state = {
   np: null, seeking: false, repeat: 'RepeatNone', shuffle: false,
   launching: false, lastLaunch: 0, launchError: '',
   autoLaunch: store.get('autoLaunch') !== false,
-  lib: 'albums',
+  lib: LIB_TABS.includes(store.get('lib')) ? store.get('lib') : 'albums',
   atmos: null,
   mirrorOn: store.get('mirrorOn') === true,
   mirrorTimer: null,
@@ -63,6 +65,8 @@ const state = {
   // Where the playback clock was last anchored to a reported position.
   npClock: null,
   detailRequest: null,
+  // The tracks of the open sheet, in the order they play.
+  sheetTracks: [],
   timer: null,
 };
 
@@ -704,7 +708,8 @@ async function controlAura(action, extra = {}) {
   }
 }
 
-const MAX_PLAY_IDS = 150;
+// 200 ids make a request line of about 6.8 KB; Jellyfin's server stops at 8 KB.
+const MAX_PLAY_IDS = 200;
 
 async function skipTo(index) {
   if (await controlAura('skip', { index })) return;
@@ -792,13 +797,18 @@ async function doSeek(pct) {
 
 /* ---------------- playback ---------------- */
 
-async function playItems(ids) {
+// Plays ids from the one at start. A list too long for one request becomes the
+// part around it that fits: later batches could overtake the first on the TV.
+async function playItems(ids, start = 0) {
   const t = state.target;
   if (!t || !ids.length) { toast('No target available'); return; }
 
   if (t.kind === 'aura') {
-    await api(`/Sessions/${t.sessionId}/Playing?playCommand=PlayNow&itemIds=${ids.join(',')}`, { method: 'POST' });
-    toast(ids.length > 1 ? `Queued ${ids.length} tracks` : 'Sent to Aura');
+    const from = Math.max(0, Math.min(start, ids.length - MAX_PLAY_IDS));
+    const sent = ids.slice(from, from + MAX_PLAY_IDS);
+    await api(`/Sessions/${t.sessionId}/Playing?playCommand=PlayNow&itemIds=${sent.join(',')}&startIndex=${start - from}`, { method: 'POST' });
+    toast(sent.length < ids.length ? `Queued ${sent.length} of ${ids.length} tracks`
+      : ids.length > 1 ? `Queued ${ids.length} tracks` : 'Sent to Aura');
   } else {
     const params = new URLSearchParams({
       UserId: state.userId, DeviceId: state.deviceId, Container: 'mp4', AudioCodec: 'copy',
@@ -808,12 +818,12 @@ async function playItems(ids) {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         device: t.label,
-        url: `${state.server}/Audio/${ids[0]}/universal?${params}`,
+        url: `${state.server}/Audio/${ids[start]}/universal?${params}`,
         content_type: 'audio/mp4',
       }),
     });
     if (!res.ok) { toast(`Cast failed: ${(await res.text()).slice(0, 90)}`, 5000); return; }
-    toast(ids.length > 1 ? `Casting first of ${ids.length} (Cast has no queue)` : `Casting to ${t.label}`);
+    toast(ids.length > 1 ? `Casting ${start + 1} of ${ids.length} (Cast has no queue)` : `Casting to ${t.label}`);
   }
   setTimeout(tick, 800);
 }
@@ -875,11 +885,13 @@ async function loadLibrary() {
   const base = `/Users/${state.userId}/Items?Recursive=true&Limit=200&ImageTypeLimit=1&EnableImageTypes=Primary&SortBy=SortName`;
   let url;
   if (term) {
-    url = `/Users/${state.userId}/Items?Recursive=true&Limit=60&ImageTypeLimit=1&EnableImageTypes=Primary&searchTerm=${encodeURIComponent(term)}&IncludeItemTypes=MusicAlbum,MusicArtist,Audio`;
+    url = `/Users/${state.userId}/Items?Recursive=true&Limit=60&ImageTypeLimit=1&EnableImageTypes=Primary&searchTerm=${encodeURIComponent(term)}&IncludeItemTypes=MusicAlbum,MusicArtist,Playlist,Audio`;
   } else if (state.lib === 'albums') {
     url = `${base}&IncludeItemTypes=MusicAlbum&Fields=ProductionYear,AlbumArtist`;
   } else if (state.lib === 'artists') {
     url = `${base}&IncludeItemTypes=MusicArtist`;
+  } else if (state.lib === 'playlists') {
+    url = `${base}&IncludeItemTypes=Playlist&MediaTypes=Audio`;
   } else if (state.lib === 'recent') {
     // Jellyfin's play history: what Aura's "Recently played" shelf shows.
     url = `/Users/${state.userId}/Items?Recursive=true&Limit=100&ImageTypeLimit=1&EnableImageTypes=Primary&IncludeItemTypes=Audio&Filters=IsPlayed&SortBy=DatePlayed&SortOrder=Descending&Fields=Album,Artists,AlbumId,UserData`;
@@ -893,6 +905,7 @@ async function loadLibrary() {
     const items = (await res.json()).Items || [];
     if (term) return renderSearch(items);
     if (state.lib === 'artists') return renderArtistList(items);
+    if (state.lib === 'playlists') return renderPlaylistGrid(items);
     if (state.lib === 'tracks') return renderTrackList(items);
     if (state.lib === 'recent') return renderTrackList(items, 'Nothing played yet.');
     return renderAlbumGrid(items);
@@ -922,6 +935,20 @@ function renderAlbumGrid(items) {
   refreshBadges();
 }
 
+function playlistCard(p) {
+  return `
+    <div class="album" data-playlist="${p.Id}">
+      ${albumArtwork(p, 320)}
+      <div class="t">${escapeHtml(p.Name)}</div>
+    </div>`;
+}
+
+function renderPlaylistGrid(items) {
+  $('libraryBody').innerHTML = items.length
+    ? `<div class="albums">${items.map(playlistCard).join('')}</div>`
+    : '<div class="muted small">No playlists.</div>';
+}
+
 function renderArtistList(items) {
   $('libraryBody').innerHTML = items.map(a => `
     <div class="row" data-artist="${a.Id}">
@@ -946,6 +973,7 @@ function renderTrackList(items, empty = 'No tracks.') {
 function renderSearch(items) {
   const albums = items.filter(i => i.Type === 'MusicAlbum');
   const artists = items.filter(i => i.Type === 'MusicArtist');
+  const playlists = items.filter(i => i.Type === 'Playlist' && (!i.MediaType || i.MediaType === 'Audio'));
   const tracks = items.filter(i => i.Type === 'Audio');
   const parts = [];
   if (artists.length) {
@@ -959,6 +987,9 @@ function renderSearch(items) {
         <div class="t">${escapeHtml(a.Name)}</div>
         <div data-album-badge="${a.Id}"></div>
       </div>`).join('')}</div>`);
+  }
+  if (playlists.length) {
+    parts.push(`<h2>Playlists</h2><div class="albums">${playlists.map(playlistCard).join('')}</div>`);
   }
   if (tracks.length) {
     parts.push(`<h2>Tracks</h2>${tracks.map(t => `
@@ -1016,6 +1047,32 @@ function renderDetailArt(item, isArtist = false) {
   setSheetImage($('sheetBanner'), banner || backdrop, banner ? backdrop : '');
 }
 
+// A track of the open sheet: a tap plays the whole list from there.
+function sheetRow(t, i, { number = null, sub = t.Artists?.join(', ') } = {}) {
+  return `
+    <div class="row" data-sheet-track="${i}">
+      ${number === null ? '' : `<div class="idx">${number}</div>`}
+      <div class="n">
+        <div>${escapeHtml(t.Name)}</div>
+        <div class="muted small">${escapeHtml(sub || '')}</div>
+      </div>
+      ${isAtmosTrack(t) ? '<span class="atmos">ATMOS</span>' : ''}
+    </div>`;
+}
+
+function playSheet(start = 0) {
+  return state.sheetTracks.length ? playItems(state.sheetTracks, start) : undefined;
+}
+
+function shuffleSheet() {
+  const ids = [...state.sheetTracks];
+  for (let i = ids.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+  }
+  return ids.length ? playItems(ids) : undefined;
+}
+
 async function openAlbum(albumId, fromMirror = false) {
   const request = state.detailRequest = { screen: 'collection', id: albumId };
   if (!fromMirror) navigateTV('collection', albumId);
@@ -1024,8 +1081,14 @@ async function openAlbum(albumId, fromMirror = false) {
     api(`/Users/${state.userId}/Items?ParentId=${albumId}&IncludeItemTypes=Audio&Recursive=true&SortBy=ParentIndexNumber,IndexNumber&Limit=200&Fields=MediaSources`),
   ]);
   const album = metaRes.ok ? await metaRes.json() : {};
+  // The TV says "collection" for both, and a playlist has its own order.
+  if (album.Type === 'Playlist') {
+    if (state.detailRequest === request) await showPlaylist(request, album);
+    return;
+  }
   const tracks = trackRes.ok ? (await trackRes.json()).Items || [] : [];
   if (state.detailRequest !== request) return;
+  state.sheetTracks = tracks.map(t => t.Id);
 
   $('sheetTitle').textContent = album.Name || '';
   $('sheetSub').textContent = [album.AlbumArtist || album.Artists?.join(', '), album.ProductionYear].filter(Boolean).join(' · ');
@@ -1034,20 +1097,41 @@ async function openAlbum(albumId, fromMirror = false) {
 
   const atmos = tracks.some(isAtmosTrack);
   $('sheetActions').innerHTML = `
-    <button class="btn primary" data-play-all="${tracks.map(t => t.Id).join(',')}">
+    <button class="btn primary" data-sheet-play="all">
       ${msIcon('play_arrow')}Play album</button>
     ${atmos ? '<span class="atmos">ATMOS</span>' : ''}`;
 
-  $('sheetList').innerHTML = tracks.map((t, i) => `
-    <div class="row" data-track="${t.Id}">
-      <div class="idx">${t.IndexNumber ?? i + 1}</div>
-      <div class="n">
-        <div>${escapeHtml(t.Name)}</div>
-        <div class="muted small">${escapeHtml(t.Artists?.join(', ') || '')}</div>
-      </div>
-      ${isAtmosTrack(t) ? '<span class="atmos">ATMOS</span>' : ''}
-    </div>`).join('');
+  $('sheetList').innerHTML = tracks.map((t, i) => sheetRow(t, i, { number: t.IndexNumber ?? i + 1 })).join('');
 
+  openDetailSheet();
+}
+
+async function openPlaylist(playlistId) {
+  const request = state.detailRequest = { screen: 'collection', id: playlistId };
+  navigateTV('collection', playlistId);
+  const res = await api(`/Users/${state.userId}/Items/${playlistId}`);
+  const playlist = res.ok ? await res.json() : { Id: playlistId };
+  if (state.detailRequest === request) await showPlaylist(request, playlist);
+}
+
+async function showPlaylist(request, playlist) {
+  const res = await api(`/Playlists/${playlist.Id}/Items?UserId=${state.userId}&Fields=MediaSources`);
+  const tracks = res.ok ? ((await res.json()).Items || []).filter(t => t.Type === 'Audio') : [];
+  if (state.detailRequest !== request) return;
+  renderPlaylistSheet(playlist, tracks);
+}
+
+function renderPlaylistSheet(playlist, tracks) {
+  state.sheetTracks = tracks.map(t => t.Id);
+  $('sheetTitle').textContent = playlist.Name || '';
+  $('sheetSub').textContent = tracks.length === 1 ? '1 track' : `${tracks.length} tracks`;
+  renderDetailArt(playlist);
+  renderBio(playlist);
+  $('sheetActions').innerHTML = tracks.length ? `
+    <button class="btn primary" data-sheet-play="all">${msIcon('play_arrow')}Play</button>
+    <button class="btn" data-sheet-play="shuffle">${msIcon('shuffle')}Shuffle</button>` : '';
+  $('sheetList').innerHTML = tracks.map((t, i) => sheetRow(t, i, { number: i + 1 })).join('')
+    || '<div class="muted small">No tracks.</div>';
   openDetailSheet();
 }
 
@@ -1063,6 +1147,7 @@ async function openArtist(artistId, fromMirror = false) {
   const albums = albumRes.ok ? (await albumRes.json()).Items || [] : [];
   const tracks = trackRes.ok ? (await trackRes.json()).Items || [] : [];
   if (state.detailRequest !== request) return;
+  state.sheetTracks = tracks.map(t => t.Id);
 
   $('sheetTitle').textContent = artist.Name || '';
   $('sheetSub').textContent = `${albums.length} albums · ${tracks.length} top tracks`;
@@ -1078,10 +1163,7 @@ async function openArtist(artistId, fromMirror = false) {
         <div class="t">${escapeHtml(a.Name)}</div>
       </div>`).join('')}</div>
     <h2>Top tracks</h2>
-    ${tracks.map(t => `
-      <div class="row" data-track="${t.Id}">
-        <div class="n"><div>${escapeHtml(t.Name)}</div><div class="muted small">${escapeHtml(t.Album || '')}</div></div>
-      </div>`).join('')}`;
+    ${tracks.map((t, i) => sheetRow(t, i, { sub: t.Album })).join('')}`;
 
   openDetailSheet();
 }
@@ -1247,7 +1329,7 @@ function applyMirror(m) {
         if (m.screen === 'artist') openArtist(m.itemId, true);
         else openAlbum(m.itemId, true);
       }
-    } else if (['albums', 'artists', 'tracks'].includes(m.screen)) {
+    } else if (['albums', 'artists', 'playlists', 'tracks'].includes(m.screen)) {
       setView('library');
       selectLibTab(m.screen);
     } else if (m.screen === 'home') {
@@ -1413,13 +1495,19 @@ $('search').addEventListener('input', () => {
 // Aura keeps its history on Home, as the "Recently played" shelf.
 const tvScreenForLib = lib => (lib === 'recent' ? 'home' : lib);
 
+function markLibTab() {
+  document.querySelectorAll('.seg').forEach(b => b.classList.toggle('active', b.dataset.lib === state.lib));
+}
+markLibTab();
+
 function selectLibTab(tab, { force = false } = {}) {
-  if (!['albums', 'artists', 'tracks', 'recent'].includes(tab)) return;
+  if (!LIB_TABS.includes(tab)) return;
   const alreadyShowing = tab === state.lib
     && !$('search').value
     && $('libraryBody').children.length > 0;
   state.lib = tab;
-  document.querySelectorAll('.seg').forEach(b => b.classList.toggle('active', b.dataset.lib === tab));
+  store.set('lib', tab);
+  markLibTab();
   if (alreadyShowing && !force) return;   // same tab: keep the scroll position
   $('search').value = '';
   loadLibrary();
@@ -1488,12 +1576,18 @@ document.addEventListener('click', e => {
 
   if (e.target.closest('#rescan')) { refreshTargets().then(renderDeviceList); return; }
 
-  const playAll = e.target.closest('[data-play-all]');
-  if (playAll) {
-    const ids = (playAll.dataset.playAll || '').split(',').filter(Boolean);
-    if (ids.length) { playItems(ids); closeSheet('detailSheet'); }
+  const sheetPlay = e.target.closest('[data-sheet-play]');
+  if (sheetPlay) {
+    if (sheetPlay.dataset.sheetPlay === 'shuffle') shuffleSheet(); else playSheet();
+    closeSheet('detailSheet');
     return;
   }
+
+  const sheetTrack = e.target.closest('[data-sheet-track]');
+  if (sheetTrack) { playSheet(Number(sheetTrack.dataset.sheetTrack)); return; }
+
+  const playlist = e.target.closest('[data-playlist]');
+  if (playlist) { openPlaylist(playlist.dataset.playlist); return; }
 
   const album = e.target.closest('[data-album]');
   if (album) { openAlbum(album.dataset.album); return; }
