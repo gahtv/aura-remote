@@ -49,7 +49,7 @@ const state = {
   queueSig: '',
   aura: null,
   // The one TV the bridge's mirror link reaches: AURA_LINK and its /state name.
-  link: { address: '', deviceName: '' },
+  link: { address: '', deviceName: '', ownEndpoint: '' },
   unpaired: false,
   pairing: false,
   pairError: '',
@@ -383,6 +383,7 @@ async function refreshTargets() {
   ]);
 
   const sessions = sessionsRes && sessionsRes.ok ? await sessionsRes.json() : [];
+  state.link.ownEndpoint = sessions.find(s => s.DeviceId === state.deviceId)?.RemoteEndPoint || '';
   state.sessions = sessions
     .filter(s => s.Client === 'Aura' && s.SupportsRemoteControl)
     .sort((a, b) => scoreAura(b) - scoreAura(a))
