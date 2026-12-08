@@ -416,6 +416,8 @@ h2 {
 
 /* ---------- remote ---------- */
 
+#btnClearQueue { margin-left: 12px; }
+#queueCount { margin-left: auto; }
 .mirror-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
 
 .switch { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--dim); }

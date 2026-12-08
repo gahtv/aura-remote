@@ -634,6 +634,17 @@ test('a playlist keeps its own order, also when the TV opens it, and skips video
   assert.deepEqual(sentTo(app).ids.sort(), ['a', 'b', 'b']);
 });
 
+test('Clear stops the picked TV, whose queue empties with it', async () => {
+  const app = loadApp();
+  app.select('aura:s1');
+  app.run(`state.queue = [{ id: 'a', title: 'A' }]; renderQueue(true)`);
+  assert.ok(!app.run(`$('btnClearQueue').classList.contains('hidden')`));
+  await app.run(`clearQueue()`);
+  assert.deepEqual(app.jellyfinCalls().map(c => [c.method, new URL(c.url).pathname]), [['POST', '/Sessions/s1/Playing/Stop']]);
+  app.run(`state.queue = []; renderQueue()`);
+  assert.ok(app.run(`$('btnClearQueue').classList.contains('hidden')`));
+});
+
 test('lyrics with word cues highlight the sung part of the current line', async () => {
   const app = loadApp();
   app.respondWith('/Audio/', { Lyrics: [

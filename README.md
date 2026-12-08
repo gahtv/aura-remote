@@ -42,7 +42,7 @@ phone reads its live state, browses the library, and sends it commands.
 - **Now Playing** — album artwork, track metadata, interactive seek bar, play/pause, next,
   previous, shuffle, and repeat. Commands are semantic intents, not synthetic key presses.
 - **Live queue** — view the TV's active queue and current track index; tap any row to jump
-  straight to it.
+  straight to it, or **Clear** to stop playback and empty it.
 - **Optional auto-launch** — start Aura from the phone when it isn't running on the TV (uses
   ADB when `ADB_SERIAL` is configured; everything else works without ADB).
 
