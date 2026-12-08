@@ -79,6 +79,10 @@ cd server && docker compose up -d --build
 Open `http://<bridge-host>:8100/`, sign in with a Jellyfin account, then press **Pair with TV**. Aura shows
 an allow/deny prompt on the TV; approving it mints the token the bridge keeps from then on.
 
+Browsers install the page as an app only over HTTPS. Put a reverse proxy with a certificate in front of the
+bridge, and use an HTTPS address for Jellyfin too (add it to `ALLOWED_SERVERS`): a page served over HTTPS
+cannot call a server over plain HTTP.
+
 To sign in without a password, fill in the Jellyfin server and choose **Use Quick Connect**.
 On a signed-in Jellyfin device, open your profile → **Quick Connect** and enter the displayed
 code within five minutes. Quick Connect must be enabled on the server.
