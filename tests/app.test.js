@@ -665,6 +665,40 @@ test('Clear stays hidden until the picked target is an Aura TV', () => {
   assert.ok(app.run(`$('btnClearQueue').classList.contains('hidden')`));
 });
 
+test('smart playlists of the linked TV lead the Playlists tab and play what the sheet lists', async () => {
+  const app = loadApp(() => null, { lib: 'playlists' });
+  app.select('aura:s1');
+  const cover = n => ({ itemId: `c${n}`, tag: `t${n}` });
+  app.respondWith('/api/aura/smart-playlists?id=', { id: 'smart:fav', name: 'Fav', tracks: [
+    { id: 'b', title: 'B', artist: 'Bee' }, { id: 'a', title: 'A', artist: 'Ay' }] });
+  app.respondWith('/api/aura/smart-playlists', { playlists: [
+    { id: 'smart:fav', name: 'Fav', covers: [1, 2, 3, 4].map(cover) }, { id: 'smart:new', name: 'New', covers: [] }] });
+  await app.run(`loadLibrary()`);
+  const html = app.run(`$('libraryBody').innerHTML`);
+  assert.deepEqual([...html.matchAll(/data-playlist="([^"]+)"/g)].map(m => m[1]), ['smart:fav', 'smart:new', 'x1', 'x2']);
+  assert.equal(html.match(/class="mosaic"/g).length, 1);
+  await app.run(`openPlaylist('smart:fav')`);
+  assert.match(app.run(`$('sheetList').innerHTML`), /Bee/);
+  assert.ok(!app.jellyfinCalls().some(c => c.url.includes('smart')));
+  await app.run(`playSheet(1)`);
+  assert.deepEqual(sentTo(app), { ids: ['b', 'a'], start: 1 });
+});
+
+test('another TV, or an Aura that does not answer, leaves only the server playlists', async () => {
+  const other = loadApp(() => null, { lib: 'playlists' });
+  other.select('aura:s2');
+  await other.run(`loadLibrary()`);
+  assert.ok(!other.calls.some(c => c.url.includes('smart-playlists')));
+
+  const down = loadApp(call => { if (call.url.includes('smart-playlists')) throw new Error('down'); return null; }, { lib: 'playlists' });
+  down.select('aura:s1');
+  await down.run(`loadLibrary()`);
+  assert.match(down.run(`$('libraryBody').innerHTML`), /data-playlist="x1"/);
+  await down.run(`openAlbum('smart:fav', true)`);
+  assert.equal(down.run(`state.detailRequest`), null);
+  assert.match(down.run(`$('toast').textContent`), /can't open/);
+});
+
 test('lyrics with word cues highlight the sung part of the current line', async () => {
   const app = loadApp();
   app.respondWith('/Audio/', { Lyrics: [

@@ -89,6 +89,9 @@ phone reads its live state, browses the library, and sends it commands.
   Jellyfin logos, banners (falling back to backdrops), bios (tap to expand), albums, and top
   tracks. Tracks without their own cover inherit their album art, and missing covers use a
   tonal placeholder.
+- **Smart playlists** — with an Aura that has them, its own rule-based playlists appear in the
+  **Playlists** tab of the linked TV and play exactly the tracks the sheet lists. Hidden
+  otherwise.
 - **Play from any row** — tapping a track in an album, artist, or playlist queues the rest of
   the list around your pick (up to 200 tracks per request).
 - **ATMOS badges** — marks albums and tracks with an `eac3` stream carrying a `JOC` or

@@ -773,6 +773,26 @@ def aura_state():
         raise HTTPException(503, f"Aura mirror link unreachable: {exc}") from exc
 
 
+@app.get("/api/aura/smart-playlists")
+def aura_smart_playlists(id: str | None = None):
+    """Aura's own rule-based playlists, or the tracks of one. Jellyfin does not know them."""
+    query = f"?{urllib.parse.urlencode({'id': id})}" if id else ""
+    try:
+        with _aura_request(f"/smart-playlists{query}", timeout=10) as resp:
+            return json.load(resp)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404 and not id:
+            return {"playlists": []}  # an Aura without smart playlists
+        if exc.code in (401, 404, 503):
+            detail = {401: "pairing required", 404: "unknown playlist", 503: "Aura's library index is not ready"}
+            raise HTTPException(exc.code, detail[exc.code]) from exc
+        raise HTTPException(502, f"Aura returned {exc.code}") from exc
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(503, f"Aura mirror link unreachable: {exc}") from exc
+
+
 @app.post("/api/aura/control")
 def aura_control(req: ControlRequest):
     """Connect-style transport: the TV is the endpoint and owns playback."""
