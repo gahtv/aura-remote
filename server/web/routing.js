@@ -41,7 +41,8 @@
   }
 
   // session: a Jellyfin /Sessions entry. sessions: every Aura session in the
-  // picker. link: { address: AURA_LINK, deviceName: the link's /state deviceName }.
+  // picker. link: { address: AURA_LINK, deviceName: the link's /state deviceName,
+  // ownEndpoint: the address Jellyfin sees for this browser }.
   function isLinkedSession(session, sessions, link) {
     if (!session || !link) return false;
     const linkHost = hostOf(link.address);
@@ -49,11 +50,16 @@
     if (linkHost && endpoint && linkHost === endpoint) return true;
 
     // Two different real addresses are two different TVs, whatever their names.
-    // A loopback link (adb forward) says nothing about the TV's own address.
-    if (isIp(linkHost) && isIp(endpoint) && !isLoopback(linkHost)) return false;
+    // A loopback link (adb forward) says nothing about the TV's own address, and
+    // neither does an endpoint this browser shares with the TV: Jellyfin then sits
+    // behind NAT or a proxy (bridged Docker) and sees every client at one address.
+    const shared = !!endpoint && endpoint === hostOf(link.ownEndpoint);
+    if (isIp(linkHost) && isIp(endpoint) && !isLoopback(linkHost) && !shared) return false;
 
     const name = link.deviceName;
     if (!name || session.DeviceName !== name) return false;
+    // At one shared address only the device id can tell two TVs of one name apart.
+    if (shared && (sessions || []).some(s => s.DeviceName === name && s.DeviceId !== session.DeviceId)) return false;
     // A name alone is enough unless two TVs at different addresses share it.
     const sameName = (sessions || []).filter(s => s.DeviceName === name);
     return new Set(sameName.map(s => hostOf(s.RemoteEndPoint))).size <= 1;
