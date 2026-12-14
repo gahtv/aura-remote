@@ -51,7 +51,7 @@ const state = {
   queueSig: '',
   aura: null,
   // The one TV the bridge's mirror link reaches: AURA_LINK and its /state name.
-  link: { address: '', deviceName: '' },
+  link: { address: '', deviceName: '', ownEndpoint: '' },
   unpaired: false,
   pairing: false,
   pairError: '',
@@ -159,6 +159,10 @@ async function api(path, { method = 'GET', body, server = state.server, token = 
 }
 
 function imageUrl(item, size = 400, type = 'Primary') {
+  // Many tracks have no image of their own, only their album's.
+  if (type === 'Primary' && !item?.ImageTags?.Primary && item?.AlbumId && item.AlbumPrimaryImageTag) {
+    item = { Id: item.AlbumId, ImageTags: { Primary: item.AlbumPrimaryImageTag } };
+  }
   const tag = type === 'Backdrop' ? item?.BackdropImageTags?.[0] : item?.ImageTags?.[type];
   if (!item?.Id || !tag) return '';
   const imagePath = type === 'Backdrop' ? 'Backdrop/0' : type;
@@ -387,6 +391,11 @@ async function refreshTargets() {
   ]);
 
   const sessions = sessionsRes && sessionsRes.ok ? await sessionsRes.json() : [];
+  const own = sessions.find(s => s.DeviceId === state.deviceId);
+  state.link.ownEndpoint = own?.RemoteEndPoint || '';
+  // A Quick Connect session has no address until a request that concerns the
+  // session itself arrives; browsing and polling do not count.
+  if (own && !own.RemoteEndPoint) api('/Sessions/Capabilities', { method: 'POST' }).catch(() => {});
   state.sessions = sessions
     .filter(s => s.Client === 'Aura' && s.SupportsRemoteControl)
     .sort((a, b) => scoreAura(b) - scoreAura(a))
@@ -438,7 +447,8 @@ function renderTargetLabel() {
   const el = $('targetState');
   const t = state.target;
   if (!t) { el.textContent = 'no target'; el.classList.remove('live'); return; }
-  el.textContent = `${t.kind === 'aura' ? 'Aura' : 'Cast'} · ${t.label}${t.emulator ? ' (emu)' : ''}`;
+  // The bar is narrow: the name counts, and Aura is what this remote is for.
+  el.textContent = `${t.kind === 'aura' ? '' : 'Cast · '}${t.label}${t.emulator ? ' (emu)' : ''}`;
   el.classList.toggle('live', t.kind === 'aura');
   renderMirrorBtn();
 }
@@ -1443,13 +1453,22 @@ function navigateTV(screen, itemId) {
 
 /* ---------------- views ---------------- */
 
+// The views share the window's scroll position: each one keeps its own.
+const viewScroll = {};
+
 function setView(view) {
+  const previous = state.view;
+  if (previous !== view) viewScroll[previous] = window.scrollY;
   state.view = view;
   document.querySelectorAll('.view').forEach(v => v.classList.add('hidden'));
   $(`view-${view}`).classList.remove('hidden');
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.view === view));
   if (view === 'library' && !$('libraryBody').children.length) loadLibrary();
   if (view === 'queue') renderQueue(true);
+  if (previous !== view) {
+    window.scrollTo(0, viewScroll[view] || 0);
+    if (view === 'queue') $('queueList').querySelector('.current')?.scrollIntoView({ block: 'center' });
+  }
   // "Now" in the remote is Now Playing, not Aura's Home screen. Sending 'home'
   // here kicked the TV off Now Playing, so the mirror then chased it to Home.
   if (view === 'now') navigateTV('nowplaying');

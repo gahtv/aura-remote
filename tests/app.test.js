@@ -54,6 +54,8 @@ function loadApp(intercept = () => null, saved = {}, options = {}) {
     AbortController,
     URLSearchParams,
     addEventListener() {},
+    scrollY: 0,
+    scrollTo(x, y) { sandbox.scrollY = y; },
     fetch: async (url, opts = {}) => {
       const call = { url: String(url), method: opts.method || 'GET', body: opts.body };
       calls.push(call);
@@ -365,6 +367,23 @@ test('album grids preserve working covers and replace missing artwork without em
   check(app.run(`$('sheetList').innerHTML`));
 });
 
+test('a track without its own image shows its album cover', () => {
+  const app = loadApp();
+  const path = item => new URL(app.run(`imageUrl(${JSON.stringify(item)})`)).pathname;
+  const track = { Id: 't', ImageTags: {}, AlbumId: 'al', AlbumPrimaryImageTag: 'x' };
+  assert.equal(path(track), '/Items/al/Images/Primary');
+  assert.equal(path({ ...track, ImageTags: { Primary: 'own' } }), '/Items/t/Images/Primary');
+});
+
+test('each view keeps its own scroll position', () => {
+  const app = loadApp();
+  app.run(`setView('library'); window.scrollY = 900`);
+  app.run(`setView('remote')`);
+  assert.equal(app.run(`window.scrollY`), 0);
+  app.run(`setView('library')`);
+  assert.equal(app.run(`window.scrollY`), 900);
+});
+
 test('transport for the linked TV goes over the mirror link', async () => {
   const app = loadApp();
   app.select('aura:s1');
@@ -536,6 +555,28 @@ test('falling back to a Cast target on its own clears the previous TV\'s queue',
   assert.equal(app.run(`state.target.key`), 'cast:Kitchen');
   assert.equal(app.run(`state.queue.length`), 0);
   assert.equal(app.run(`state.np`), null);
+});
+
+test('behind NAT the linked TV is still reached over the mirror link', async () => {
+  const app = loadApp();
+  const tv = { Id: 's1', Client: 'Aura', SupportsRemoteControl: true, DeviceId: 'tv', DeviceName: 'Living Room TV', RemoteEndPoint: '172.28.0.1' };
+  app.respondWith('/Sessions', [tv, { Id: 'me', Client: 'Aura Remote', DeviceId: app.run(`state.deviceId`), RemoteEndPoint: '172.28.0.1' }]);
+  app.respondWith('/api/targets', { targets: [] });
+  await app.run(`refreshTargets()`);
+  assert.equal(app.run(`targetRoute()`), 'link');
+});
+
+test('a browser session without an address makes itself known to Jellyfin', async () => {
+  const app = loadApp();
+  const announced = () => app.jellyfinCalls().filter(c => c.url.endsWith('/Sessions/Capabilities')).length;
+  const own = { Id: 'me', Client: 'Aura Remote', DeviceId: app.run(`state.deviceId`), RemoteEndPoint: null };
+  app.respondWith('/api/targets', { targets: [] });
+  app.respondWith('/Sessions', [own]);
+  await app.run(`refreshTargets()`);
+  assert.equal(announced(), 1);
+  own.RemoteEndPoint = '172.28.0.1';
+  await app.run(`refreshTargets()`);
+  assert.equal(announced(), 1);
 });
 
 const sentTo = app => {

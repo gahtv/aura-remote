@@ -63,6 +63,17 @@ test('duplicate sessions of the same TV still match by name', () => {
   assert.equal(isLinkedSession(stale, [a, stale], { address: 'tv.local:8099', deviceName: 'Living Room TV' }), true);
 });
 
+test('an address the TV shares with this browser is not the TV\'s own, so the name decides', () => {
+  const tv = { DeviceName: 'Living Room TV', DeviceId: 'd1', RemoteEndPoint: '172.28.0.1' };
+  const other = { DeviceName: 'Bedroom TV', DeviceId: 'd2', RemoteEndPoint: '172.28.0.1' };
+  const nat = { ...link, ownEndpoint: '::ffff:172.28.0.1' };
+  assert.equal(isLinkedSession(tv, [tv, other], nat), true);
+  assert.equal(isLinkedSession(other, [tv, other], nat), false);
+  assert.equal(isLinkedSession(tv, [tv, { ...tv }], nat), true);
+  assert.equal(isLinkedSession(tv, [tv, { ...tv, DeviceId: 'd3' }], nat), false);
+  assert.equal(isLinkedSession(tv, [tv, other], { ...link, ownEndpoint: '192.168.1.5' }), false);
+});
+
 test('an unidentified link matches nothing, so controls go through Jellyfin', () => {
   assert.equal(isLinkedSession(living, sessions, { address: '', deviceName: '' }), false);
   assert.equal(isLinkedSession(living, sessions, null), false);
