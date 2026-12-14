@@ -54,6 +54,8 @@ function loadApp(intercept = () => null, saved = {}, options = {}) {
     AbortController,
     URLSearchParams,
     addEventListener() {},
+    scrollY: 0,
+    scrollTo(x, y) { sandbox.scrollY = y; },
     fetch: async (url, opts = {}) => {
       const call = { url: String(url), method: opts.method || 'GET', body: opts.body };
       calls.push(call);
@@ -371,6 +373,15 @@ test('a track without its own image shows its album cover', () => {
   const track = { Id: 't', ImageTags: {}, AlbumId: 'al', AlbumPrimaryImageTag: 'x' };
   assert.equal(path(track), '/Items/al/Images/Primary');
   assert.equal(path({ ...track, ImageTags: { Primary: 'own' } }), '/Items/t/Images/Primary');
+});
+
+test('each view keeps its own scroll position', () => {
+  const app = loadApp();
+  app.run(`setView('library'); window.scrollY = 900`);
+  app.run(`setView('remote')`);
+  assert.equal(app.run(`window.scrollY`), 0);
+  app.run(`setView('library')`);
+  assert.equal(app.run(`window.scrollY`), 900);
 });
 
 test('transport for the linked TV goes over the mirror link', async () => {

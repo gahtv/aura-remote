@@ -111,6 +111,8 @@ main { width: 100%; max-width: 1120px; margin: 0 auto; padding: 28px 20px calc(1
 .album .t { margin-top: 10px; font-size: 14px; }
 .row { gap: 14px; padding: 16px 12px; min-height: 64px; border-radius: var(--radius-card); }
 .row .n div:first-child { font-weight: 500; }
+/* Titles get a second line before they are cut. */
+.row .n div:first-child, .album .t { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; line-height: 1.3; }
 .row .idx { flex: 0 0 auto; }
 .rowart { width: 48px; height: 48px; }
 .row.device.current, .queue-row.current { background: var(--accent-container); }
@@ -186,6 +188,23 @@ main { width: 100%; max-width: 1120px; margin: 0 auto; padding: 28px 20px calc(1
   .lyrics { max-height: 560px; }
   .sheet { align-items: center; padding: 32px; }
   .sheet-inner { border-bottom: 1px solid var(--line); border-radius: var(--radius-dialog); max-height: 86dvh; }
+}
+@media (max-width: 599px) {
+  header { gap: 6px; padding-left: 16px; padding-right: 16px; }
+  .brand { flex: 1 0 auto; }
+  .chip, .target-btn { padding: 10px 12px; }
+  .target-btn { flex: 0 1 auto; max-width: none; }
+  main { padding-top: 16px; }
+  /* Now playing fits one screen: the bottom bar already names the view, and the
+     artwork takes the height that the text and the controls leave. */
+  #view-now > .view-heading { display: none; }
+  #np { padding: 16px 20px; }
+  .np-top { gap: 12px; }
+  #npArt { width: clamp(140px, calc(100dvh - 500px), 320px); max-width: 100%; margin-bottom: 0; }
+  #npTitle { font-size: 22px; margin-bottom: 4px; }
+  .seek { margin-top: 10px; }
+  .transport { margin-top: 4px; }
+  .row { padding: 10px 8px; min-height: 56px; }
 }
 @media (max-width: 359px) {
   header { padding-left: 12px; padding-right: 12px; gap: 4px; }
