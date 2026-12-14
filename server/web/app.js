@@ -155,6 +155,10 @@ async function api(path, { method = 'GET', body, server = state.server, token = 
 }
 
 function imageUrl(item, size = 400, type = 'Primary') {
+  // Many tracks have no image of their own, only their album's.
+  if (type === 'Primary' && !item?.ImageTags?.Primary && item?.AlbumId && item.AlbumPrimaryImageTag) {
+    item = { Id: item.AlbumId, ImageTags: { Primary: item.AlbumPrimaryImageTag } };
+  }
   const tag = type === 'Backdrop' ? item?.BackdropImageTags?.[0] : item?.ImageTags?.[type];
   if (!item?.Id || !tag) return '';
   const imagePath = type === 'Backdrop' ? 'Backdrop/0' : type;

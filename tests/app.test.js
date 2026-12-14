@@ -365,6 +365,14 @@ test('album grids preserve working covers and replace missing artwork without em
   check(app.run(`$('sheetList').innerHTML`));
 });
 
+test('a track without its own image shows its album cover', () => {
+  const app = loadApp();
+  const path = item => new URL(app.run(`imageUrl(${JSON.stringify(item)})`)).pathname;
+  const track = { Id: 't', ImageTags: {}, AlbumId: 'al', AlbumPrimaryImageTag: 'x' };
+  assert.equal(path(track), '/Items/al/Images/Primary');
+  assert.equal(path({ ...track, ImageTags: { Primary: 'own' } }), '/Items/t/Images/Primary');
+});
+
 test('transport for the linked TV goes over the mirror link', async () => {
   const app = loadApp();
   app.select('aura:s1');
