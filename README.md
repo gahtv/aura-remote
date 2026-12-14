@@ -16,6 +16,8 @@ phone reads its live state, browses the library, and sends it commands.
 ![Version](https://img.shields.io/badge/version-0.3.0-orange)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 
+![Aura Remote on desktop — Now Playing with word-synced lyrics](docs/images/desktop-now-playing.jpg)
+
 [Features](#features) · [Getting started](#getting-started) · [Architecture](docs/ARCHITECTURE.md) ·
 [Protocol](docs/PROTOCOL.md) · [Aura](https://github.com/gahtv/Aura)
 
@@ -44,6 +46,10 @@ phone reads its live state, browses the library, and sends it commands.
 - **Optional auto-launch** — start Aura from the phone when it isn't running on the TV (uses
   ADB when `ADB_SERIAL` is configured; everything else works without ADB).
 
+| Now Playing (mobile) | Live queue (mobile) |
+|:---:|:---:|
+| <img src="docs/images/mobile-now-playing.jpg" width="260" alt="Now Playing on mobile"> | <img src="docs/images/mobile-queue.jpg" width="260" alt="Live queue on mobile"> |
+
 ### Two-way mirroring and D-pad
 
 - **Live screen mirroring** — Aura publishes the screen it is showing and the remote draws its
@@ -55,6 +61,10 @@ phone reads its live state, browses the library, and sends it commands.
 - **In-app D-pad** — directional pad, Select, Back, Home, and Play/Pause dispatched inside Aura
   over its mirror link, with no ADB or USB debugging required.
 
+| In-app D-pad (mobile) |
+|:---:|
+| <img src="docs/images/mobile-remote.jpg" width="260" alt="In-app D-pad remote on mobile"> |
+
 ### Synced lyrics
 
 - **Karaoke word timing and duets** — toggle the **Lyrics** chip in Now Playing to follow the
@@ -64,6 +74,10 @@ phone reads its live state, browses the library, and sends it commands.
   and group lines in the center. Unsynced lyrics render as a plain list.
 - **Mirrors the TV's lyrics view** — independent of the Mirror toggle, and lights up
   automatically when Aura switches to its lyrics screen.
+
+| Word-synced lyrics (mobile) |
+|:---:|
+| <img src="docs/images/mobile-lyrics.jpg" width="260" alt="Word-synced karaoke lyrics on mobile"> |
 
 ### Browse your library
 
@@ -79,6 +93,14 @@ phone reads its live state, browses the library, and sends it commands.
   the list around your pick (up to 200 tracks per request).
 - **ATMOS badges** — marks albums and tracks with an `eac3` stream carrying a `JOC` or
   `Dolby Atmos` profile, using the same rule as Aura. Cached for 24 hours per server and user.
+
+| Library with ATMOS badges (desktop) | Album detail (desktop) |
+|---|---|
+| ![Albums grid with ATMOS badges on desktop](docs/images/desktop-library.jpg) | ![Album detail sheet with ATMOS badges on desktop](docs/images/desktop-album.jpg) |
+
+| Library with ATMOS badges (mobile) |
+|:---:|
+| <img src="docs/images/mobile-library.jpg" width="260" alt="Albums grid with ATMOS badges on mobile"> |
 
 ### Multi-device picker and Cast fallback
 
