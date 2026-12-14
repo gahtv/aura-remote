@@ -1,19 +1,25 @@
 # The Aura mirror-link protocol
 
-This is the contract between the bridge and the TV app. It is implemented server-side by Aura
-(`remote/MirrorServer.kt`, behind the `ui/MirrorLink.kt` facade, in the
-[Aura repo](https://github.com/gahtv/Aura)) and consumed here by `server/app.py`. Every Aura release since
-v0.2.0-alpha.3 speaks it as described here.
+This is the contract between the Aura Remote bridge and the Aura TV app. It is implemented
+server-side by Aura (`remote/MirrorServer.kt`, with screen names in `ui/nav/Destinations.kt`
+and wiring in `ui/shell/MirrorWiring.kt` in the [Aura repo](https://github.com/gahtv/Aura))
+and consumed here by [`server/app.py`](../server/app.py). See Aura's
+[REMOTE-CONTROL.md](https://github.com/gahtv/Aura/blob/main/docs/REMOTE-CONTROL.md) for the
+TV-side reference. Every Aura release since `v0.2.0-alpha.3` (current: `v0.7.0-alpha.1`) speaks
+this protocol.
 
-Aura starts serving it on **port 8099** when its activity is created and keeps listening for as long as the
-app's process lives. Before Aura is opened, or after Android stops it, nothing listens — that absence is
-also how a client knows the app is not running.
+Aura starts listening on **0.0.0.0:8099** when `MainActivity.onCreate` calls
+`MirrorServer.start()` and keeps listening for as long as the app's process lives, even if the
+Activity is backgrounded. Before Aura is opened, or after Android stops its process, nothing
+listens — that absence is how a client knows the app is not running. An open `/health` proves
+only that the process is alive, not that Aura is visible, signed in, or has a bound player.
 
 ## Why a link at all
 
-A browser can drive Jellyfin, but it cannot ask an Android app "which screen are you on?" or "pause the
-thing you are playing". The link answers both, and it is deliberately tiny: a hand-rolled HTTP/1.0 server
-with five endpoints, a health check and a pairing gate.
+A browser can drive Jellyfin, but it cannot ask an Android app "which screen are you on?" or
+"jump to index 7 in your active queue". The link answers both, and it is deliberately tiny: a
+plain HTTP listener with five authenticated endpoints, a health check, and a pairing gate.
+Parameters are passed as URL query strings, not JSON bodies.
 
 ## Endpoints
 
@@ -40,20 +46,23 @@ with five endpoints, a health check and a pairing gate.
 ```
 
 - `screen` is one of `home`, `artists`, `albums`, `tracks`, `playlists`, `search`, `settings`,
-  `nowplaying`, `queue`, `collection`, `artist`. Aura's genre screens publish as `albums`.
+  `nowplaying`, `queue`, `collection`, `artist`. Aura's genre screens publish as `albums` and
+  have no separate remote route.
 - `itemId` is set only for `collection` and `artist`. `title` is currently always `null`.
-- With no player bound yet, `playing` is `false`, the positions are `0` and the `track*` fields are `null`.
-- `lyrics` is true when Now Playing is showing lyrics rather than artwork — this is what lets a remote
-  mirror the lyrics view exactly when the TV does.
-- `repeat`: `0` none, `1` one, `2` all. `queue` is capped at 300 entries; `queueIndex` is the player's
-  real index and can point past the returned list.
+- With no player bound yet, `playing` is `false`, positions are `0`, and `track*` metadata may
+  be `null`.
+- `lyrics` is `true` when Now Playing is showing the lyrics face rather than artwork — this is
+  what lets the remote mirror the lyrics view automatically when the TV switches to it.
+- `repeat`: `0` none, `1` one, `2` all. `queue` is capped at 300 entries; `queueIndex` is the
+  player's real index and can point past the returned list.
 
 ### `POST /navigate?screen=<name>&itemId=<id>`
 
-Moves the TV. `screen` uses the same vocabulary as above (default `home`); `itemId` is required for
-`collection`/`artist`, which Aura fetches from Jellyfin before jumping. Library tabs, `search` and `settings`
-replace the back stack; `nowplaying` and `queue` push onto it. Always returns `204`: an unknown screen, or an
-item screen without a valid `itemId`, is ignored.
+Moves the TV. `screen` uses the same vocabulary as above (default `home`); `itemId` is required
+for `collection`/`artist`, which Aura resolves from Jellyfin before opening. Root destinations
+(library tabs, `search`, `settings`) replace the back stack; `nowplaying` and `queue` push onto
+it. Always returns `204` to acknowledge enqueueing — an unknown screen or an item screen
+without a valid `itemId` is ignored downstream.
 
 ### `POST /control?action=<action>[&params]`
 
@@ -66,38 +75,50 @@ Semantic playback commands — the Connect-style half. Actions:
 | `seek` | `position=<ms>` | Absolute seek |
 | `skip` | `index=<n>` | Jump within the queue |
 | `shuffle` | `on=true\|false` | Shuffle |
-| `repeat` | `mode=0\|1\|2` | Repeat mode |
+| `repeat` | `mode=0\|1\|2` | Repeat mode (off / one / all) |
 
-All are queued onto Aura's main thread, so `204` means accepted, not yet applied; a missing or invalid
-numeric parameter is also accepted and then ignored. Returns `400` for an unknown action or when no player
-is bound yet.
+Commands are posted onto Aura's main thread, so `204` means accepted, not yet applied; a
+missing or invalid numeric parameter is accepted and ignored downstream. Returns `400` for an
+unknown action or when no player is bound yet. There is intentionally no stop or volume action
+(the receiver owns volume to preserve Atmos passthrough).
 
 ### `POST /input?key=<key>`
 
-`up`, `down`, `left`, `right`, `select`, `back`, `playpause`, `home`. Aura dispatches these as `KeyEvent`s
-**inside its own process** — no ADB, no USB debugging. `home` means Aura's Home screen, not the Android
-launcher. Any other key, or no Aura activity to dispatch into, returns `400`. The bridge's `/api/aura/input`
-takes `center` for the middle D-pad button and sends it as `select`.
+`up`, `down`, `left`, `right`, `select`, `back`, `playpause`, `home`. Aura dispatches these as
+in-app Android `KeyEvent`s — no ADB, no USB debugging. `home` navigates to Aura's Home screen,
+not the Android launcher, and does not require a bound Activity. Any other key, or no bound
+Activity for the remaining keys, returns `400`. Accepted input returns `204`. The bridge's
+`/api/aura/input` accepts `center` for the middle D-pad button and translates it to `select`.
 
 ### `POST /pair/request?name=<device name>`
 
-Returns `{"token": "...", "device": "..."}` after someone approves the prompt on the TV, `403` if they
-deny, press BACK, or ignore it for 90 seconds. The token is what `/state`, `/control`, `/navigate` and
-`/input` expect in the `X-Aura-Token` header; `/health` and `/pair/request` are the only open endpoints.
-Without a valid token they answer `401` (`{"error":"unauthorized"}`). Aura keeps a single token: approving a
-new request replaces it, so the previously paired client starts getting `401`. Unknown paths return `404`.
-Aura answers one request at a time, so other requests wait while a pairing prompt is open; give
-`/pair/request` a timeout above 90 seconds (the bridge uses 100).
+Shows an on-TV consent prompt (including on the signed-out screen). Returns
+`200 {"token": "...", "device": "..."}` when approved, or `403 {"error": "denied"}` if denied,
+dismissed with BACK, or ignored for 90 seconds.
+
+- Only `/health` and `/pair/request` are unauthenticated. Every other endpoint requires
+  `X-Aura-Token: <token>` and returns `401 {"error": "unauthorized"}` otherwise (including
+  before first pairing). Unknown authenticated paths return `404`.
+- Aura stores **one shared token** in its private preferences, surviving restarts. Approving a
+  new request replaces the token and invalidates older clients (`MirrorServer.unpair()` also
+  clears it).
+- Pair requests wait for consent on a bounded pool of HTTP workers, so other requests can still
+  proceed while a prompt is open; pairing prompts themselves are serialized. Clients should use
+  a pairing timeout longer than 90 seconds (the bridge uses 100 s). Incomplete requests drop
+  after 2 seconds without input; at capacity (8 active and 16 queued connections), new
+  connections are closed.
 
 ### `GET /health`
 
-`ok`, unauthenticated, for liveness checks.
+Returns `200 ok`, unauthenticated, for liveness checks.
 
 ## Client rules
 
-- **Poll `/state` at 1–2 Hz.** There is no push channel; a subscription would be the next improvement.
-- **Pair once and store the token server-side.** The bridge keeps it in `/data/aura_token` (0600) and never
-  forwards it to a browser.
-- **Treat 401 as "not paired"** and re-run `/pair/request` rather than retrying blindly.
-- **Do not send keystrokes for library actions.** Prefer `/navigate` + `/control`; `/input` exists for
-  free-form D-pad use, and every press is a synthetic key inside the app.
+- **Poll `/state` at 1–2 Hz.** State is a polled snapshot, not a push stream.
+- **Pair once and store the token server-side.** The bridge keeps it in `/data/aura_token`
+  (`0600`) and never forwards it to a browser.
+- **Treat `401` as "not paired"** and re-run `/pair/request` rather than retrying blindly.
+- **Do not send keystrokes for library actions.** Prefer `/navigate` + `/control`; `/input`
+  exists for free-form D-pad use, and every press is a synthetic key inside the app.
+- **Keep port 8099 on a trusted LAN.** The mirror link is plain HTTP with no interface filter;
+  never expose it to the internet.
