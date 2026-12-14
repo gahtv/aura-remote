@@ -49,7 +49,7 @@ const state = {
   queueSig: '',
   aura: null,
   // The one TV the bridge's mirror link reaches: AURA_LINK and its /state name.
-  link: { address: '', deviceName: '' },
+  link: { address: '', deviceName: '', ownEndpoint: '' },
   unpaired: false,
   pairing: false,
   pairError: '',
@@ -155,6 +155,10 @@ async function api(path, { method = 'GET', body, server = state.server, token = 
 }
 
 function imageUrl(item, size = 400, type = 'Primary') {
+  // Many tracks have no image of their own, only their album's.
+  if (type === 'Primary' && !item?.ImageTags?.Primary && item?.AlbumId && item.AlbumPrimaryImageTag) {
+    item = { Id: item.AlbumId, ImageTags: { Primary: item.AlbumPrimaryImageTag } };
+  }
   const tag = type === 'Backdrop' ? item?.BackdropImageTags?.[0] : item?.ImageTags?.[type];
   if (!item?.Id || !tag) return '';
   const imagePath = type === 'Backdrop' ? 'Backdrop/0' : type;
@@ -383,6 +387,11 @@ async function refreshTargets() {
   ]);
 
   const sessions = sessionsRes && sessionsRes.ok ? await sessionsRes.json() : [];
+  const own = sessions.find(s => s.DeviceId === state.deviceId);
+  state.link.ownEndpoint = own?.RemoteEndPoint || '';
+  // A Quick Connect session has no address until a request that concerns the
+  // session itself arrives; browsing and polling do not count.
+  if (own && !own.RemoteEndPoint) api('/Sessions/Capabilities', { method: 'POST' }).catch(() => {});
   state.sessions = sessions
     .filter(s => s.Client === 'Aura' && s.SupportsRemoteControl)
     .sort((a, b) => scoreAura(b) - scoreAura(a))
