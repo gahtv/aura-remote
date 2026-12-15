@@ -43,6 +43,8 @@ h2 { font-size: 22px; font-weight: 650; line-height: 1.25; letter-spacing: -.025
 .field input::placeholder, #search::placeholder { color: var(--dim); opacity: .8; }
 .btn { border-radius: 999px; padding: 12px 22px; min-height: 48px; font-size: 14px; font-weight: 600; }
 .btn .ic { width: 20px; height: 20px; }
+.btn.icon { position: relative; width: 48px; padding: 0; flex: 0 0 auto; }
+.btn.icon .ic { margin: 0; }
 .btn.primary { color: var(--on-accent); }
 #login .btn.primary { min-height: 56px; font-size: 16px; }
 #loginError { color: var(--error); min-height: 20px; margin-top: 16px; }

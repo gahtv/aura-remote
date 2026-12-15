@@ -1145,10 +1145,13 @@ async function showPlaylist(request, playlist) {
   renderPlaylistSheet(playlist, tracks);
 }
 
+// The heart speaks for itself on screen; a screen reader needs the words.
+const srOnly = text => `<span class="sr-only">${text}</span>`;
+
 function favoriteLabel(playlist) {
   return playlist.UserData?.IsFavorite
-    ? msIcon('favorite_fill', 'ic fav') + tr('Remove from favorites')
-    : msIcon('favorite') + tr('Add to favorites');
+    ? msIcon('favorite_fill', 'ic fav') + srOnly(tr('Remove from favorites'))
+    : msIcon('favorite') + srOnly(tr('Add to favorites'));
 }
 
 async function toggleFavoritePlaylist(button) {
@@ -1177,7 +1180,7 @@ function renderPlaylistSheet(playlist, tracks) {
   // Smart playlists exist only in Aura: Jellyfin cannot mark them.
   state.sheetPlaylist = playlist.Type === 'Playlist' ? playlist : null;
   if (state.sheetPlaylist) {
-    $('sheetActions').innerHTML += `<button class="btn" data-favorite>${favoriteLabel(playlist)}</button>`;
+    $('sheetActions').innerHTML += `<button class="btn icon" data-favorite>${favoriteLabel(playlist)}</button>`;
   }
   $('sheetList').innerHTML = tracks.map((t, i) => sheetRow(t, i, { number: i + 1 })).join('')
     || `<div class="muted small">${tr('No tracks.')}</div>`;
