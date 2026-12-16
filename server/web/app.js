@@ -444,11 +444,16 @@ async function refreshTargets() {
 function clearTargetView() {
   state.np = null;
   state.aura = null;
+  clearTimeout(state.volTimer);
+  state.volTimer = null;
+  state.volDragging = false;
+  state.volume = null;
   state.queue = [];
   state.queueIndex = 0;
   state.queueSig = '';
   state.mirrorSig = '';
   $('dpadMsg').textContent = '';
+  renderVolume();
 }
 
 function renderTargetLabel() {
@@ -546,6 +551,7 @@ function renderNowPlaying() {
   const idle = $('npIdle');
   const launch = $('npLaunch');
   const active = $('npActive');
+  renderVolume();
 
   if (!np) {
     const canLaunch = !state.sessions.length;
@@ -612,7 +618,6 @@ function renderNowPlaying() {
     if (state.lyricsFor !== (np.item?.Id || null)) setLyricsVisible(true);
     else renderLyrics();
   }
-  renderVolume();
 }
 
 /* ---------------- Home Assistant AVR/TV volume ---------------- */

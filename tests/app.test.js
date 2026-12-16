@@ -840,3 +840,42 @@ test('step-only Home Assistant volume hides slider while disabled or non-linked 
   await app.run(`pollMirror()`);
   assert.equal(app.run(`$('volumeCard').classList.contains('hidden')`), true);
 });
+
+test('switching to an idle unlinked TV or Cast target hides the receiver volume card', async () => {
+  const app = loadApp();
+  app.select('aura:s1');
+  app.respondWith('/api/aura/state', {
+    deviceName: 'Living Room TV',
+    queue: [],
+    queueIndex: 0,
+    volume: {
+      enabled: true,
+      available: true,
+      entityId: 'media_player.avr',
+      name: 'Living Room AVR',
+      level: 0.5,
+      muted: false,
+      supportsSet: true,
+      supportsStep: true,
+      supportsMute: true,
+    },
+  });
+  await app.run(`pollMirror()`);
+  assert.equal(app.run(`$('volumeCard').classList.contains('hidden')`), false);
+
+  // Switching to an idle unlinked TV clears and hides the card, and idle renderNowPlaying keeps it hidden.
+  app.run(`selectTarget('aura:s2')`);
+  assert.equal(app.run(`state.volume`), null);
+  assert.equal(app.run(`$('volumeCard').classList.contains('hidden')`), true);
+  app.run(`state.np = null; renderNowPlaying()`);
+  assert.equal(app.run(`$('volumeCard').classList.contains('hidden')`), true);
+
+  // Switching back to the linked TV restores it on mirror poll.
+  app.run(`selectTarget('aura:s1')`);
+  await app.run(`pollMirror()`);
+  assert.equal(app.run(`$('volumeCard').classList.contains('hidden')`), false);
+
+  // Even if state.volume is still populated, idle renderNowPlaying hides the card on an idle Cast target.
+  app.run(`state.castTargets = [{ kind: 'cast', key: 'cast:Kitchen', label: 'Kitchen' }]; state.target = state.castTargets[0]; state.np = null; renderNowPlaying()`);
+  assert.equal(app.run(`$('volumeCard').classList.contains('hidden')`), true);
+});
