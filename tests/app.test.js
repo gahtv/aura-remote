@@ -707,6 +707,51 @@ test('another TV, or an Aura that does not answer, leaves only the server playli
   assert.match(down.run(`$('toast').textContent`), /can't open/);
 });
 
+test('switching TVs drops the linked TV\'s smart playlists, and switching back brings them', async () => {
+  const app = loadApp(() => null, { lib: 'playlists' });
+  app.respondWith('/api/aura/smart-playlists', { playlists: [{ id: 'smart:fav', name: 'Fav', covers: [] }] });
+  app.select('aura:s1');
+  await app.run(`loadLibrary()`);
+  const shown = () => [...app.run(`$('libraryBody').innerHTML`).matchAll(/data-playlist="([^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual(shown(), ['smart:fav', 'x1', 'x2']);
+  const settle = () => new Promise(done => setImmediate(done));
+
+  app.run(`selectTarget('aura:s2')`);
+  await settle();
+  assert.equal(app.run(`state.smart.length`), 0);
+  assert.deepEqual(shown(), ['x1', 'x2']);
+  await app.run(`openPlaylist('smart:fav')`);
+  assert.match(app.run(`$('toast').textContent`), /can't open/);
+  assert.ok(!app.calls.some(c => c.url.includes('smart-playlists?id=')));
+
+  app.run(`selectTarget('aura:s1')`);
+  await settle();
+  assert.deepEqual(shown(), ['smart:fav', 'x1', 'x2']);
+});
+
+test('a library load overtaken by a newer one, or by a target switch, is dropped', async () => {
+  const gate = deferred();
+  const app = loadApp(call => (call.url.includes('smart-playlists') ? gate.promise : null), { lib: 'playlists' });
+  app.run(`state.target = null`);
+  const first = app.run(`loadLibrary()`);
+  await new Promise(done => setImmediate(done));
+  app.select('aura:s2');
+  gate.resolve({ ok: true, status: 200, json: async () => ({ playlists: [{ id: 'smart:fav', name: 'Fav' }] }) });
+  await first;
+  assert.equal(app.run(`state.smart.length`), 0);
+  assert.doesNotMatch(app.run(`$('libraryBody').innerHTML`), /smart:fav/);
+});
+
+test('smart covers without an image are skipped, and ids that are not strings are not smart', () => {
+  const app = loadApp();
+  const cover = n => ({ itemId: `c${n}`, tag: `t${n}` });
+  const card = covers => app.run(`smartCard(${JSON.stringify({ id: 'smart:a', name: 'A', covers })})`);
+  assert.doesNotMatch(card([cover(1), cover(2), cover(3), { itemId: 'c4' }]), /class="mosaic"|src=""/);
+  assert.match(card([cover(1), cover(2), { tag: 'x' }, cover(3), cover(4)]), /class="mosaic"/);
+  assert.equal(app.run(`isSmart(undefined) || isSmart(42) || isSmart(null)`), false);
+  assert.equal(app.run(`isSmart('smart:a')`), true);
+});
+
 test('lyrics with word cues highlight the sung part of the current line', async () => {
   const app = loadApp();
   app.respondWith('/Audio/', { Lyrics: [
