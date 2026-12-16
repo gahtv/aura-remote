@@ -744,8 +744,9 @@ async function skipTo(index) {
 async function clearQueue() {
   const t = state.target;
   if (t?.kind !== 'aura' || !confirm(tr('Stop playback and clear the queue?'))) return;
-  const res = await api(`/Sessions/${t.sessionId}/Playing/Stop`, { method: 'POST' });
-  toast(res.ok ? tr('Queue cleared') : tr("Couldn't clear the queue"));
+  // api() throws on network errors and 401: those get the same toast.
+  const res = await api(`/Sessions/${t.sessionId}/Playing/Stop`, { method: 'POST' }).catch(() => null);
+  toast(res?.ok ? tr('Queue cleared') : tr("Couldn't clear the queue"));
   setTimeout(tick, 600);
   setTimeout(pollMirror, 600);
 }
@@ -1305,6 +1306,8 @@ function renderQueue(force = false) {
   const list = $('queueList');
   if (!list) return;
   const q = state.queue || [];
+  // Only Aura can clear its queue; the mirror poll may fill one before the target is known.
+  $('btnClearQueue').classList.toggle('hidden', !q.length || state.target?.kind !== 'aura');
 
   // Rebuilding the list on every poll resets its scroll position; only redraw
   // when the queue or the current index actually changed.
@@ -1312,7 +1315,6 @@ function renderQueue(force = false) {
   if (!force && signature === state.queueSig) return;
   state.queueSig = signature;
   $('queueCount').textContent = q.length ? tr('{i} of {n}', { i: state.queueIndex + 1, n: q.length }) : tr('empty');
-  $('btnClearQueue').classList.toggle('hidden', !q.length);
   if (!q.length) {
     list.innerHTML = `<div class="muted small" style="padding:6px 4px">${tr('Aura has nothing queued.')}</div>`;
     return;
