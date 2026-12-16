@@ -156,7 +156,7 @@
   function pickLanguage(languages) {
     for (const tag of languages) {
       const language = String(tag || '').toLowerCase().split('-')[0];
-      if (language === 'en' || dictionaries[language]) return language;
+      if (language === 'en' || Object.hasOwn(dictionaries, language)) return language;
     }
     return 'en';
   }
@@ -164,9 +164,12 @@
   const nav = root.navigator || {};
   let language = pickLanguage(nav.languages?.length ? nav.languages : [nav.language]);
 
+  // Own keys only, so a text like 'constructor' is never read off Object.prototype.
+  const own = (object, key) => (object != null && Object.hasOwn(object, key) ? object[key] : undefined);
+
   function tr(text, values = {}) {
-    return (dictionaries[language]?.[text] ?? text)
-      .replace(/\{(\w+)\}/g, (hole, name) => (name in values ? String(values[name]) : hole));
+    return (own(own(dictionaries, language), text) ?? text)
+      .replace(/\{(\w+)\}/g, (hole, name) => (Object.hasOwn(values, name) ? String(values[name]) : hole));
   }
 
   const ATTRIBUTES = ['title', 'aria-label', 'placeholder'];
@@ -180,9 +183,12 @@
       const text = node.nodeValue.trim();
       if (text && !node.parentNode.closest('script, [translate="no"]')) node.nodeValue = node.nodeValue.replace(text, () => tr(text));
     }
-    doc.querySelectorAll(ATTRIBUTES.map(a => `[${a}]`).join()).forEach(el => ATTRIBUTES.forEach(a => {
-      if (el.hasAttribute(a)) el.setAttribute(a, tr(el.getAttribute(a)));
-    }));
+    doc.querySelectorAll(ATTRIBUTES.map(a => `[${a}]`).join()).forEach(el => {
+      if (el.closest('[translate="no"]')) return;
+      ATTRIBUTES.forEach(a => {
+        if (el.hasAttribute(a)) el.setAttribute(a, tr(el.getAttribute(a)));
+      });
+    });
   }
 
   const api = { dictionaries, pickLanguage, tr, translatePage, ATTRIBUTES, use: l => { language = l; } };

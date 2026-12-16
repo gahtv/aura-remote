@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { dictionaries, pickLanguage, tr, use, ATTRIBUTES } = require('../server/web/i18n.js');
+const { dictionaries, pickLanguage, tr, translatePage, use, ATTRIBUTES } = require('../server/web/i18n.js');
 
 const read = file => fs.readFileSync(path.join(__dirname, '..', 'server', 'web', file), 'utf8');
 
@@ -40,4 +40,38 @@ test('values are filled in as they are, and unknown text stays English', () => {
   assert.equal(tr('Not translated {n}', { n: 2 }), 'Not translated 2');
   use('en');
   assert.equal(tr('Using {device}', { device: 'TV' }), 'Using TV');
+});
+
+test('keys inherited from Object.prototype are never used as texts or values', () => {
+  assert.equal(pickLanguage(['constructor', 'toString', 'it']), 'it');
+  use('it');
+  assert.equal(tr('constructor'), 'constructor');
+  assert.equal(tr('toString'), 'toString');
+  assert.equal(tr('Using {device}', {}), 'In uso: {device}');
+  assert.equal(tr('Hi {constructor}'), 'Hi {constructor}');
+  use('en');
+});
+
+test('attributes inside translate="no" stay as they are', () => {
+  const element = (attributes, untranslated) => ({
+    attributes,
+    closest: selector => (selector === '[translate="no"]' && untranslated ? {} : null),
+    hasAttribute: a => a in attributes,
+    getAttribute: a => attributes[a],
+    setAttribute(a, v) { attributes[a] = v; },
+  });
+  const kept = element({ title: 'Back' }, true);
+  const translated = element({ title: 'Back', 'aria-label': 'Home' }, false);
+  const doc = {
+    documentElement: {},
+    body: {},
+    createTreeWalker: () => ({ nextNode: () => false }),
+    querySelectorAll: () => [kept, translated],
+  };
+  use('it');
+  translatePage(doc);
+  use('en');
+  assert.equal(doc.documentElement.lang, 'it');
+  assert.deepEqual(kept.attributes, { title: 'Back' });
+  assert.deepEqual(translated.attributes, { title: 'Indietro', 'aria-label': 'Home' });
 });
