@@ -67,6 +67,8 @@ const state = {
   detailRequest: null,
   // The tracks of the open sheet, in the order they play.
   sheetTracks: [],
+  // The Jellyfin playlist the detail sheet shows, which its heart marks; null otherwise.
+  sheetPlaylist: null,
   timer: null,
 };
 
@@ -1048,7 +1050,7 @@ function renderBio(item) {
 function openSheet(id) { $(id).classList.remove('hidden'); }
 function closeSheet(id) {
   $(id).classList.add('hidden');
-  if (id === 'detailSheet') state.detailRequest = null;
+  if (id === 'detailSheet') { state.detailRequest = null; state.sheetPlaylist = null; }
 }
 
 function openDetailSheet() {
@@ -1113,6 +1115,7 @@ async function openAlbum(albumId, fromMirror = false) {
   const tracks = trackRes.ok ? (await trackRes.json()).Items || [] : [];
   if (state.detailRequest !== request) return;
   state.sheetTracks = tracks.map(t => t.Id);
+  state.sheetPlaylist = null;
 
   $('sheetTitle').textContent = album.Name || '';
   $('sheetSub').textContent = [album.AlbumArtist || album.Artists?.join(', '), album.ProductionYear].filter(Boolean).join(' · ');
@@ -1148,10 +1151,11 @@ async function showPlaylist(request, playlist) {
 // The heart speaks for itself on screen; a screen reader needs the words.
 const srOnly = text => `<span class="sr-only">${text}</span>`;
 
+// Also the button's title, so a mouse gets a tooltip.
+const favoriteText = playlist => (playlist.UserData?.IsFavorite ? tr('Remove from favorites') : tr('Add to favorites'));
+
 function favoriteLabel(playlist) {
-  return playlist.UserData?.IsFavorite
-    ? msIcon('favorite_fill', 'ic fav') + srOnly(tr('Remove from favorites'))
-    : msIcon('favorite') + srOnly(tr('Add to favorites'));
+  return (playlist.UserData?.IsFavorite ? msIcon('favorite_fill', 'ic fav') : msIcon('favorite')) + srOnly(favoriteText(playlist));
 }
 
 async function toggleFavoritePlaylist(button) {
@@ -1165,6 +1169,7 @@ async function toggleFavoritePlaylist(button) {
   if (!res?.ok) { toast(tr("Couldn't change the favorite")); return; }
   playlist.UserData = { ...playlist.UserData, IsFavorite: favorite };
   button.innerHTML = favoriteLabel(playlist);
+  button.title = favoriteText(playlist);
   if (state.lib === 'playlists' && !$('search').value.trim()) await loadLibrary();
 }
 
@@ -1180,7 +1185,7 @@ function renderPlaylistSheet(playlist, tracks) {
   // Smart playlists exist only in Aura: Jellyfin cannot mark them.
   state.sheetPlaylist = playlist.Type === 'Playlist' ? playlist : null;
   if (state.sheetPlaylist) {
-    $('sheetActions').innerHTML += `<button class="btn icon" data-favorite>${favoriteLabel(playlist)}</button>`;
+    $('sheetActions').innerHTML += `<button class="btn icon" data-favorite title="${favoriteText(playlist)}">${favoriteLabel(playlist)}</button>`;
   }
   $('sheetList').innerHTML = tracks.map((t, i) => sheetRow(t, i, { number: i + 1 })).join('')
     || `<div class="muted small">${tr('No tracks.')}</div>`;
@@ -1200,6 +1205,7 @@ async function openArtist(artistId, fromMirror = false) {
   const tracks = trackRes.ok ? (await trackRes.json()).Items || [] : [];
   if (state.detailRequest !== request) return;
   state.sheetTracks = tracks.map(t => t.Id);
+  state.sheetPlaylist = null;
 
   $('sheetTitle').textContent = artist.Name || '';
   $('sheetSub').textContent = tr('{albums} albums · {tracks} top tracks', { albums: albums.length, tracks: tracks.length });

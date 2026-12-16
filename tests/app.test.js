@@ -630,17 +630,33 @@ test('favorite playlists come first and the sheet marks and unmarks them', async
   assert.doesNotMatch(app.run(`playlistCard({ Id: 'p', Name: 'P' })`), /class="fav"/);
 
   await app.run(`openPlaylist('p1')`);
-  assert.match(app.run(`$('sheetActions').innerHTML`), /Add to favorites/);
+  assert.match(app.run(`$('sheetActions').innerHTML`), /title="Add to favorites"/);
   app.run(`var heart = {}`);
   await app.run(`toggleFavoritePlaylist(heart)`);
   assert.match(app.run(`heart.innerHTML`), /Remove from favorites/);
+  assert.equal(app.run(`heart.title`), 'Remove from favorites');
   await app.run(`toggleFavoritePlaylist(heart)`);
   assert.match(app.run(`heart.innerHTML`), /Add to favorites/);
+  assert.equal(app.run(`heart.title`), 'Add to favorites');
   assert.deepEqual(app.jellyfinCalls().filter(c => c.url.includes('/FavoriteItems/p1')).map(c => c.method), ['POST', 'DELETE']);
 
   // A smart playlist borrows the id of its cover; it must not be marked.
   app.run(`renderPlaylistSheet({ Id: 'cover', Name: 'Smart' }, [])`);
   assert.doesNotMatch(app.run(`$('sheetActions').innerHTML`), /data-favorite/);
+});
+
+test('the heart forgets its playlist when the sheet closes or shows something else', async () => {
+  const app = loadApp();
+  assert.equal(app.run(`state.sheetPlaylist`), null);
+  const playlist = `{ Id: 'p1', Name: 'Mix', Type: 'Playlist' }`;
+  app.run(`renderPlaylistSheet(${playlist}, [])`);
+  app.run(`closeSheet('detailSheet')`);
+  assert.equal(app.run(`state.sheetPlaylist`), null);
+  for (const open of [`openAlbum('a1')`, `openArtist('r1')`]) {
+    app.run(`renderPlaylistSheet(${playlist}, [])`);
+    await app.run(open);
+    assert.equal(app.run(`state.sheetPlaylist`), null, open);
+  }
 });
 
 test('a playlist keeps its own order, also when the TV opens it, and skips videos', async () => {
