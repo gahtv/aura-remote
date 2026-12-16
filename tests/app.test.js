@@ -81,7 +81,7 @@ function loadApp(intercept = () => null, saved = {}, options = {}) {
   sandbox.globalThis = sandbox;
   sandbox.window = sandbox;
   vm.createContext(sandbox);
-  for (const file of ['routing.js', 'lyrics.js', 'app.js']) {
+  for (const file of ['i18n.js', 'routing.js', 'lyrics.js', 'app.js']) {
     vm.runInContext(fs.readFileSync(path.join(web, file), 'utf8'), sandbox, { filename: file });
   }
   const run = code => vm.runInContext(code, sandbox);

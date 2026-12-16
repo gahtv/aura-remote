@@ -114,6 +114,11 @@ phone reads its live state, browses the library, and sends it commands.
   with play/pause, stop, and seek. Automatically falls back to Cast when no Aura session is
   active.
 
+### Languages
+
+- **English and Italian** — picked from the browser's language. Texts live in
+  `server/web/i18n.js`; a new language is one more dictionary there.
+
 ## Getting started
 
 ### Requirements
