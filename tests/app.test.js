@@ -754,3 +754,89 @@ test('a slow artist request does not replace the album opened afterward', async 
   assert.equal(app.run(`$('sheetTitle').textContent`), 'Record');
   assert.equal(app.run(`$('sheetBanner').src`), undefined);
 });
+
+test('Home Assistant volume card renders from mirror state and sends volume control actions', async () => {
+  const app = loadApp();
+  app.respondWith('/api/aura/state', {
+    deviceName: 'Living Room TV',
+    queue: [],
+    queueIndex: 0,
+    volume: {
+      enabled: true,
+      available: true,
+      connected: true,
+      entityId: 'media_player.aura_dummy_avr',
+      name: 'Aura Dummy AVR',
+      level: 0.42,
+      muted: false,
+      supportsSet: true,
+      supportsStep: true,
+      supportsMute: true,
+    },
+  });
+
+  await app.run(`pollMirror()`);
+  assert.equal(app.run(`$('volumeCard').classList.contains('hidden')`), false);
+  assert.equal(app.run(`$('volName').textContent`), 'Aura Dummy AVR');
+  assert.equal(app.run(`$('volValue').textContent`), '42%');
+  assert.equal(app.run(`$('volSlider').value`), '42');
+  assert.equal(app.run(`$('volSlider').classList.contains('hidden')`), false);
+
+  await app.run(`volumeStep(1)`);
+  await app.run(`volumeStep(-1)`);
+  await app.run(`volumeToggleMute()`);
+  assert.equal(app.run(`$('volValue').textContent`), 'Muted');
+  app.run(`volumeSetPercent(65, { immediate: true })`);
+  assert.equal(app.run(`$('volValue').textContent`), '65%');
+
+  const controls = app.calls
+    .filter(c => c.url.endsWith('/api/aura/control'))
+    .map(c => JSON.parse(c.body));
+  assert.deepEqual(controls, [
+    { action: 'volume_up' },
+    { action: 'volume_down' },
+    { action: 'volume_mute' },
+    { action: 'volume_set', level: 0.65 },
+  ]);
+});
+
+test('step-only Home Assistant volume hides slider while disabled or non-linked targets hide the card', async () => {
+  const app = loadApp();
+  app.respondWith('/api/aura/state', {
+    deviceName: 'Living Room TV',
+    queue: [],
+    queueIndex: 0,
+    volume: {
+      enabled: true,
+      available: true,
+      entityId: 'media_player.step_tv',
+      name: 'Step TV',
+      level: null,
+      muted: false,
+      supportsSet: false,
+      supportsStep: true,
+      supportsMute: false,
+    },
+  });
+
+  await app.run(`pollMirror()`);
+  assert.equal(app.run(`$('volumeCard').classList.contains('hidden')`), false);
+  assert.equal(app.run(`$('volSlider').classList.contains('hidden')`), true);
+  assert.equal(app.run(`$('btnVolMute').classList.contains('hidden')`), true);
+  assert.equal(app.run(`$('btnVolUp').disabled`), false);
+
+  // Switching to a Cast target hides the linked TV's volume card.
+  app.run(`state.target = { kind: 'cast', name: 'Speaker' }; renderVolume();`);
+  assert.equal(app.run(`$('volumeCard').classList.contains('hidden')`), true);
+
+  // Disabled HA volume also hides the card on the linked TV.
+  app.run(`state.target = { kind: 'aura', session: { DeviceName: 'Living Room TV', RemoteEndPoint: '192.168.1.50' } };`);
+  app.respondWith('/api/aura/state', {
+    deviceName: 'Living Room TV',
+    queue: [],
+    queueIndex: 0,
+    volume: { enabled: false },
+  });
+  await app.run(`pollMirror()`);
+  assert.equal(app.run(`$('volumeCard').classList.contains('hidden')`), true);
+});
