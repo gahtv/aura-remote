@@ -740,6 +740,17 @@ async function skipTo(index) {
   setTimeout(tick, 600);
 }
 
+// Aura answers Jellyfin's Stop by ending playback and emptying its queue.
+async function clearQueue() {
+  const t = state.target;
+  if (t?.kind !== 'aura' || !confirm(tr('Stop playback and clear the queue?'))) return;
+  // api() throws on network errors and 401: those get the same toast.
+  const res = await api(`/Sessions/${t.sessionId}/Playing/Stop`, { method: 'POST' }).catch(() => null);
+  toast(res?.ok ? tr('Queue cleared') : tr("Couldn't clear the queue"));
+  setTimeout(tick, 600);
+  setTimeout(pollMirror, 600);
+}
+
 /* ---------------- transport ---------------- */
 
 async function sendTransport(action) {
@@ -1295,6 +1306,8 @@ function renderQueue(force = false) {
   const list = $('queueList');
   if (!list) return;
   const q = state.queue || [];
+  // Only Aura can clear its queue; the mirror poll may fill one before the target is known.
+  $('btnClearQueue').classList.toggle('hidden', !q.length || state.target?.kind !== 'aura');
 
   // Rebuilding the list on every poll resets its scroll position; only redraw
   // when the queue or the current index actually changed.
@@ -1493,6 +1506,7 @@ $('btnLyrics').addEventListener('click', () => {
 });
 $('btnPair').addEventListener('click', pairWithTv);
 $('btnShuffle').addEventListener('click', toggleShuffle);
+$('btnClearQueue').addEventListener('click', clearQueue);
 $('btnLaunch').addEventListener('click', () => launchAura(true));
 
 $('autoChk').checked = state.autoLaunch;

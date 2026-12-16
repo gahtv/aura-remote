@@ -118,6 +118,10 @@
     // queue
     '{i} of {n}': '{i} di {n}',
     'empty': 'vuota',
+    'Clear': 'Svuota',
+    'Stop playback and clear the queue?': 'Vuoi fermare la musica e svuotare la coda?',
+    'Queue cleared': 'Coda svuotata',
+    "Couldn't clear the queue": 'Impossibile svuotare la coda',
     'Aura has nothing queued.': 'La coda di Aura è vuota.',
     'Unknown track': 'Brano sconosciuto',
     // devices
