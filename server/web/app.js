@@ -1644,23 +1644,27 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) tick
 /* ---------------- boot ---------------- */
 
 (function boot() {
-  const saved = store.get('auth');
-  if (store.get('bridgeLogoutPending')) {
-    finishBridgeLogout();
-  } else if (saved) {
-    state.server = saved.server;
-    state.token = saved.token;
-    state.userId = saved.userId;
-    state.userName = saved.userName;
-    enterApp();
-  }
-  // The bridge tells us which Jellyfin server it is configured for; the field
-  // stays editable for anyone running this against a different install.
-  $('server').value = store.get('lastServer') || '';
-  fetch(`${state.bridge}/api/config`)
-    .then(r => (r.ok ? r.json() : null))
-    .then(cfg => {
-      if (cfg?.defaultServer && !$('server').value) $('server').value = cfg.defaultServer;
-    })
-    .catch(() => {});
+  const start = () => {
+    const saved = store.get('auth');
+    if (store.get('bridgeLogoutPending')) {
+      finishBridgeLogout();
+    } else if (saved) {
+      state.server = saved.server;
+      state.token = saved.token;
+      state.userId = saved.userId;
+      state.userName = saved.userName;
+      enterApp();
+    }
+    // The bridge tells us which Jellyfin server it is configured for; the field
+    // stays editable for anyone running this against a different install.
+    $('server').value = store.get('lastServer') || '';
+    fetch(`${state.bridge}/api/config`)
+      .then(r => (r.ok ? r.json() : null))
+      .then(cfg => {
+        if (cfg?.defaultServer && !$('server').value) $('server').value = cfg.defaultServer;
+      })
+      .catch(() => {});
+  };
+  if (typeof AuraI18n !== 'undefined' && AuraI18n.pending) AuraI18n.ready.then(start);
+  else start();
 })();
