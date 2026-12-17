@@ -1,0 +1,10 @@
+# Weblate CLI (wlc) configuration for Aura Remote.
+# Hosted Weblate component settings:
+#   File format:              JSON file (json)
+#   File mask:                server/web/i18n/*.json
+#   Monolingual base file:    server/web/i18n/en.json
+#   Source language:          en
+#   VCS:                      GitHub pull request
+[weblate]
+url = https://hosted.weblate.org/api/
+translation = aura/aura-remote

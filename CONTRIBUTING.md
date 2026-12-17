@@ -30,3 +30,13 @@ Personal project, but PRs are welcome. Ground rules:
   update [docs/PROTOCOL.md](docs/PROTOCOL.md) alongside Aura's
   [REMOTE-CONTROL.md](https://github.com/gahtv/Aura/blob/main/docs/REMOTE-CONTROL.md) and
   remain compatible with older Aura releases where possible.
+
+## Translations
+
+Translations are managed on [Hosted Weblate](https://hosted.weblate.org/projects/aura/aura-remote/).
+Manual translation PRs are no longer needed: new English strings in `server/web/i18n/en.json`
+surface automatically in Weblate, and completed translations come back as a single maintained PR.
+
+When adding or changing UI text in a code PR, wrap dynamic strings in `tr(...)` and update
+`server/web/i18n/en.json` (`tests/i18n.test.js` checks that `en.json` stays in sync). Missing
+translations fall back to English at runtime.
