@@ -12,6 +12,7 @@ filtered, so STATIC_TARGETS lists hosts to probe directly.
 """
 
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -52,6 +53,12 @@ ADB_SERIAL = os.environ.get("ADB_SERIAL", "")
 # Aura's mirror link (ui/MirrorLink.kt) — required for the Connect-style features.
 AURA_LINK = os.environ.get("AURA_LINK", "")
 AURA_TOKEN_FILE = os.environ.get("AURA_TOKEN_FILE", "/data/aura_token")
+# The Jellyfin user the TV's pairing belongs to: the account that asked for it.
+# Aura's mirror link does not say who is signed in on the TV, so this account
+# stands for the TV's own. AURA_OWNER (a Jellyfin user id) names it for an
+# AURA_TOKEN, which is never paired through the bridge.
+AURA_OWNER_FILE = os.environ.get("AURA_OWNER_FILE", "/data/aura_owner")
+AURA_OWNER = os.environ.get("AURA_OWNER", "").strip()
 
 # Bridge sessions: the browser proves who it is with a Jellyfin token, and the
 # bridge hands back an HttpOnly cookie. The Jellyfin token never lands in a
@@ -117,6 +124,36 @@ def _save_token(token: str) -> None:
 
 
 _AURA_TOKEN = _load_token()
+
+
+def _token_digest(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _save_owner(user_id: str) -> None:
+    """Bind the current pairing token to the Jellyfin user that asked for it."""
+    try:
+        os.makedirs(os.path.dirname(AURA_OWNER_FILE), exist_ok=True)
+        with open(AURA_OWNER_FILE, "w") as fh:
+            json.dump({"user": user_id, "token": _token_digest(_AURA_TOKEN)}, fh)
+        os.chmod(AURA_OWNER_FILE, 0o600)
+    except OSError:
+        pass
+
+
+def _aura_owner() -> str:
+    """The pairing's Jellyfin user id, or "" when no account is known for this token."""
+    if not _AURA_TOKEN:
+        return ""
+    try:
+        with open(AURA_OWNER_FILE) as fh:
+            data = json.load(fh)
+        # An owner recorded for another token (a new pairing, AURA_TOKEN) does not carry over.
+        if data.get("token") == _token_digest(_AURA_TOKEN) and data.get("user"):
+            return str(data["user"])
+    except (OSError, ValueError, AttributeError):
+        pass
+    return AURA_OWNER
 
 
 def _aura_request(path: str, method: str = "GET", timeout: float = 4.0):
@@ -407,13 +444,22 @@ def session_login(req: BridgeLogin, response: Response):
 
     sid = secrets.token_urlsafe(32)
     with _sessions_lock:
-        _sessions[sid] = {"user": me.get("Name", "user"), "server": server, "created": time.time()}
+        _sessions[sid] = {
+            "user": me.get("Name", "user"), "userId": me.get("Id", ""), "server": server, "created": time.time(),
+        }
         _save_sessions()
 
     response.set_cookie(
         "aura_remote", sid, max_age=SESSION_TTL, httponly=True, samesite="strict", path="/"
     )
     return {"authenticated": True, "user": me.get("Name"), "device": me.get("DeviceName")}
+
+
+def _session_user_id(request: Request) -> str:
+    sid = request.cookies.get("aura_remote")
+    with _sessions_lock:
+        session = _sessions.get(sid) if sid else None
+    return (session or {}).get("userId") or ""
 
 
 @app.get("/api/session")
@@ -737,7 +783,7 @@ def aura_paired():
 
 
 @app.post("/api/aura/pair")
-def aura_pair(req: PairRequest):
+def aura_pair(req: PairRequest, request: Request):
     """USB-debugging style: the TV asks the user, and only Allow returns a token."""
     params = urllib.parse.urlencode({"name": req.name})
     try:
@@ -754,6 +800,7 @@ def aura_pair(req: PairRequest):
         raise HTTPException(503, f"Aura mirror link unreachable: {exc}") from exc
 
     _save_token(data["token"])
+    _save_owner(_session_user_id(request))
     return {"paired": True, "device": data.get("device"), "requested": req.name}
 
 
@@ -766,6 +813,33 @@ def aura_state():
     except urllib.error.HTTPError as exc:
         if exc.code == 401:
             raise HTTPException(401, "pairing required") from exc
+        raise HTTPException(502, f"Aura returned {exc.code}") from exc
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(503, f"Aura mirror link unreachable: {exc}") from exc
+
+
+@app.get("/api/aura/smart-playlists")
+def aura_smart_playlists(request: Request, id: str | None = None):
+    """Aura's own rule-based playlists, or the tracks of one. Jellyfin does not know them.
+
+    They are built from the TV account's library data (its favorites, plays), so
+    only the account the TV is paired for gets them, not every bridge user.
+    """
+    owner = _aura_owner()
+    if not owner or _session_user_id(request) != owner:
+        raise HTTPException(403, "smart playlists belong to the account that paired the TV")
+    query = f"?{urllib.parse.urlencode({'id': id})}" if id else ""
+    try:
+        with _aura_request(f"/smart-playlists{query}", timeout=10) as resp:
+            return json.load(resp)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404 and not id:
+            return {"playlists": []}  # an Aura without smart playlists
+        if exc.code in (401, 404, 503):
+            detail = {401: "pairing required", 404: "unknown playlist", 503: "Aura's library index is not ready"}
+            raise HTTPException(exc.code, detail[exc.code]) from exc
         raise HTTPException(502, f"Aura returned {exc.code}") from exc
     except HTTPException:
         raise

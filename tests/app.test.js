@@ -617,6 +617,14 @@ test('the Playlists tab lists audio playlists and is remembered', async () => {
   assert.equal(loadApp(() => null, { lib: 'gone' }).run(`state.lib`), 'albums');
 });
 
+test('smart playlists stand between the favorites and the rest', () => {
+  const app = loadApp();
+  app.run(`state.smart = [{ id: 'smart:a', name: 'A' }];
+    renderPlaylistGrid([{ Id: 'f', Name: 'F', UserData: { IsFavorite: true } }, { Id: 'o', Name: 'O' }])`);
+  const html = app.run(`$('libraryBody').innerHTML`);
+  assert.deepEqual([...html.matchAll(/data-playlist="([^"]+)"/g)].map(m => m[1]), ['f', 'smart:a', 'o']);
+});
+
 test('a playlist keeps its own order, also when the TV opens it, and skips videos', async () => {
   const app = loadApp();
   app.respondWith('/Items/p1', { Id: 'p1', Name: 'Mix', Type: 'Playlist' });
@@ -663,6 +671,144 @@ test('Clear stays hidden until the picked target is an Aura TV', () => {
   assert.ok(!app.run(`$('btnClearQueue').classList.contains('hidden')`));
   app.run(`state.target = { kind: 'cast', key: 'cast:x' }; renderQueue()`);
   assert.ok(app.run(`$('btnClearQueue').classList.contains('hidden')`));
+});
+
+test('smart playlists of the linked TV lead the Playlists tab and play what the sheet lists', async () => {
+  const app = loadApp(() => null, { lib: 'playlists' });
+  app.select('aura:s1');
+  const cover = n => ({ itemId: `c${n}`, tag: `t${n}` });
+  app.respondWith('/api/aura/smart-playlists?id=', { id: 'smart:fav', name: 'Fav', tracks: [
+    { id: 'b', title: 'B', artist: 'Bee' }, { id: 'a', title: 'A', artist: 'Ay' }] });
+  app.respondWith('/api/aura/smart-playlists', { playlists: [
+    { id: 'smart:fav', name: 'Fav', covers: [1, 2, 3, 4].map(cover) }, { id: 'smart:new', name: 'New', covers: [] }] });
+  await app.run(`loadLibrary()`);
+  const html = app.run(`$('libraryBody').innerHTML`);
+  assert.deepEqual([...html.matchAll(/data-playlist="([^"]+)"/g)].map(m => m[1]), ['smart:fav', 'smart:new', 'x1', 'x2']);
+  assert.equal(html.match(/class="mosaic"/g).length, 1);
+  await app.run(`openPlaylist('smart:fav')`);
+  assert.match(app.run(`$('sheetList').innerHTML`), /Bee/);
+  assert.ok(!app.jellyfinCalls().some(c => c.url.includes('smart')));
+  await app.run(`playSheet(1)`);
+  assert.deepEqual(sentTo(app), { ids: ['b', 'a'], start: 1 });
+});
+
+test('another TV, or an Aura that does not answer, leaves only the server playlists', async () => {
+  const other = loadApp(() => null, { lib: 'playlists' });
+  other.select('aura:s2');
+  await other.run(`loadLibrary()`);
+  assert.ok(!other.calls.some(c => c.url.includes('smart-playlists')));
+
+  const down = loadApp(call => { if (call.url.includes('smart-playlists')) throw new Error('down'); return null; }, { lib: 'playlists' });
+  down.select('aura:s1');
+  await down.run(`loadLibrary()`);
+  assert.match(down.run(`$('libraryBody').innerHTML`), /data-playlist="x1"/);
+  await down.run(`openAlbum('smart:fav', true)`);
+  assert.equal(down.run(`state.detailRequest`), null);
+  assert.match(down.run(`$('toast').textContent`), /can't open/);
+});
+
+test('switching TVs drops the linked TV\'s smart playlists, and switching back brings them', async () => {
+  const app = loadApp(() => null, { lib: 'playlists' });
+  app.respondWith('/api/aura/smart-playlists', { playlists: [{ id: 'smart:fav', name: 'Fav', covers: [] }] });
+  app.select('aura:s1');
+  await app.run(`loadLibrary()`);
+  const shown = () => [...app.run(`$('libraryBody').innerHTML`).matchAll(/data-playlist="([^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual(shown(), ['smart:fav', 'x1', 'x2']);
+  const settle = () => new Promise(done => setImmediate(done));
+
+  app.run(`selectTarget('aura:s2')`);
+  await settle();
+  assert.equal(app.run(`state.smart.length`), 0);
+  assert.deepEqual(shown(), ['x1', 'x2']);
+  await app.run(`openPlaylist('smart:fav')`);
+  assert.match(app.run(`$('toast').textContent`), /can't open/);
+  assert.ok(!app.calls.some(c => c.url.includes('smart-playlists?id=')));
+
+  app.run(`selectTarget('aura:s1')`);
+  await settle();
+  assert.deepEqual(shown(), ['smart:fav', 'x1', 'x2']);
+});
+
+test('a TV recognized as the linked one only later brings its smart playlists, without picking it again', async () => {
+  const app = loadApp(() => null, { lib: 'playlists' });
+  app.respondWith('/api/aura/smart-playlists', { playlists: [{ id: 'smart:fav', name: 'Fav', covers: [] }] });
+  app.respondWith('/api/targets', { targets: [] });
+  // Jellyfin behind NAT: until it reports this browser's address, the TV's looks like another TV's.
+  const tv = { Id: 's1', Client: 'Aura', SupportsRemoteControl: true, DeviceId: 'tv', DeviceName: 'Living Room TV', RemoteEndPoint: '172.28.0.1' };
+  const own = { Id: 'me', Client: 'Aura Remote', DeviceId: app.run(`state.deviceId`), RemoteEndPoint: null };
+  app.respondWith('/Sessions', [tv, own]);
+  await app.run(`refreshTargets()`);
+  await app.run(`loadLibrary()`);
+  const shown = () => [...app.run(`$('libraryBody').innerHTML`).matchAll(/data-playlist="([^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual(shown(), ['x1', 'x2']);
+  const settle = () => new Promise(done => setImmediate(done));
+
+  own.RemoteEndPoint = '172.28.0.1';
+  await app.run(`refreshTargets()`);
+  await settle();
+  assert.equal(app.run(`state.target.key`), 'aura:s1');
+  assert.deepEqual(shown(), ['smart:fav', 'x1', 'x2']);
+
+  // The same, when it is the mirror link that names the TV.
+  const named = loadApp(() => null, { lib: 'playlists' });
+  named.respondWith('/api/aura/smart-playlists', { playlists: [{ id: 'smart:fav', name: 'Fav', covers: [] }] });
+  named.run(`state.link = { address: '127.0.0.1:8099', deviceName: '', loaded: true }`);
+  named.select('aura:s1');
+  await named.run(`loadLibrary()`);
+  assert.ok(!named.calls.some(c => c.url.includes('smart-playlists')));
+  await named.run(`pollMirror()`);
+  await settle();
+  assert.match(named.run(`$('libraryBody').innerHTML`), /data-playlist="smart:fav"/);
+});
+
+test('a playlist grid loaded before pairing gets the smart playlists once the TV allows the remote', async () => {
+  let paired = false;
+  const app = loadApp(call => {
+    if (call.url.endsWith('/api/aura/pair')) {
+      paired = true;
+      return { ok: true, status: 200, json: async () => ({ paired: true, device: 'Living Room TV' }), text: async () => '' };
+    }
+    if (call.url.includes('smart-playlists') && !paired) return { ok: false, status: 401, json: async () => ({}), text: async () => '' };
+    return null;
+  }, { lib: 'playlists' });
+  app.respondWith('/api/aura/smart-playlists', { playlists: [{ id: 'smart:fav', name: 'Fav', covers: [] }] });
+  app.select('aura:s1');
+  await app.run(`loadLibrary()`);
+  assert.doesNotMatch(app.run(`$('libraryBody').innerHTML`), /smart:fav/);
+  await app.run(`pairWithTv()`);
+  await new Promise(done => setImmediate(done));
+  assert.match(app.run(`$('libraryBody').innerHTML`), /data-playlist="smart:fav"/);
+
+  // Another TV gains nothing from the pairing: no request for the linked TV's playlists.
+  const other = loadApp(() => null, { lib: 'playlists' });
+  other.select('aura:s2');
+  await other.run(`loadLibrary()`);
+  await other.run(`pairWithTv()`);
+  await new Promise(done => setImmediate(done));
+  assert.ok(!other.calls.some(c => c.url.includes('smart-playlists')));
+});
+
+test('a library load overtaken by a newer one, or by a target switch, is dropped', async () => {
+  const gate = deferred();
+  const app = loadApp(call => (call.url.includes('smart-playlists') ? gate.promise : null), { lib: 'playlists' });
+  app.run(`state.target = null`);
+  const first = app.run(`loadLibrary()`);
+  await new Promise(done => setImmediate(done));
+  app.select('aura:s2');
+  gate.resolve({ ok: true, status: 200, json: async () => ({ playlists: [{ id: 'smart:fav', name: 'Fav' }] }) });
+  await first;
+  assert.equal(app.run(`state.smart.length`), 0);
+  assert.doesNotMatch(app.run(`$('libraryBody').innerHTML`), /smart:fav/);
+});
+
+test('smart covers without an image are skipped, and ids that are not strings are not smart', () => {
+  const app = loadApp();
+  const cover = n => ({ itemId: `c${n}`, tag: `t${n}` });
+  const card = covers => app.run(`smartCard(${JSON.stringify({ id: 'smart:a', name: 'A', covers })})`);
+  assert.doesNotMatch(card([cover(1), cover(2), cover(3), { itemId: 'c4' }]), /class="mosaic"|src=""/);
+  assert.match(card([cover(1), cover(2), { tag: 'x' }, cover(3), cover(4)]), /class="mosaic"/);
+  assert.equal(app.run(`isSmart(undefined) || isSmart(42) || isSmart(null)`), false);
+  assert.equal(app.run(`isSmart('smart:a')`), true);
 });
 
 test('lyrics with word cues highlight the sung part of the current line', async () => {
