@@ -50,6 +50,9 @@ const state = {
   mirrorSig: '',
   queueSig: '',
   aura: null,
+  volume: null,
+  volDragging: false,
+  volTimer: null,
   // The one TV the bridge's mirror link reaches: AURA_LINK and its /state name.
   link: { address: '', deviceName: '', ownEndpoint: '' },
   unpaired: false,
@@ -307,6 +310,11 @@ async function logout() {
   store.set('bridgeLogoutPending', true);
   clearInterval(state.timer);
   clearInterval(state.mirrorTimer);
+  clearTimeout(state.volTimer);
+  state.volTimer = null;
+  state.volDragging = false;
+  state.volume = null;
+  renderVolume();
   setLyricsVisible(false);
   $('main').classList.add('hidden');
   await finishBridgeLogout();
@@ -436,11 +444,16 @@ async function refreshTargets() {
 function clearTargetView() {
   state.np = null;
   state.aura = null;
+  clearTimeout(state.volTimer);
+  state.volTimer = null;
+  state.volDragging = false;
+  state.volume = null;
   state.queue = [];
   state.queueIndex = 0;
   state.queueSig = '';
   state.mirrorSig = '';
   $('dpadMsg').textContent = '';
+  renderVolume();
 }
 
 function renderTargetLabel() {
@@ -538,6 +551,7 @@ function renderNowPlaying() {
   const idle = $('npIdle');
   const launch = $('npLaunch');
   const active = $('npActive');
+  renderVolume();
 
   if (!np) {
     const canLaunch = !state.sessions.length;
@@ -606,6 +620,78 @@ function renderNowPlaying() {
   }
 }
 
+/* ---------------- Home Assistant AVR/TV volume ---------------- */
+
+function renderVolume() {
+  const card = $('volumeCard');
+  if (!card) return;
+  const v = state.volume;
+  const show = Boolean(linkReachesTarget() && v && v.enabled);
+  card.classList.toggle('hidden', !show);
+  if (!show) return;
+
+  $('volName').textContent = v.name || v.entityId || 'Receiver';
+  const available = v.available !== false;
+  const muted = Boolean(v.muted);
+  const pct = typeof v.level === 'number' && Number.isFinite(v.level)
+    ? Math.round(Math.max(0, Math.min(1, v.level)) * 100)
+    : null;
+  $('volValue').textContent = !available
+    ? 'Offline'
+    : muted
+      ? 'Muted'
+      : pct !== null
+        ? `${pct}%`
+        : '—';
+
+  const muteBtn = $('btnVolMute');
+  muteBtn.classList.toggle('hidden', !v.supportsMute);
+  muteBtn.disabled = !available || !v.supportsMute;
+  muteBtn.classList.toggle('on', muted);
+  const muteIcon = $('volMuteIcon');
+  if (muteIcon) {
+    muteIcon.innerHTML = `<path d="${muted ? MS_ICONS.volume_off : MS_ICONS.volume_up}"/>`;
+  }
+
+  const canStep = Boolean(v.supportsSet || v.supportsStep);
+  $('btnVolDown').disabled = !available || !canStep;
+  $('btnVolUp').disabled = !available || !canStep;
+
+  const slider = $('volSlider');
+  slider.classList.toggle('hidden', !v.supportsSet);
+  slider.disabled = !available || !v.supportsSet;
+  if (!state.volDragging && pct !== null) {
+    slider.value = String(pct);
+  }
+}
+
+async function volumeStep(direction) {
+  if (!state.volume?.enabled) return;
+  await controlAura(direction > 0 ? 'volume_up' : 'volume_down');
+}
+
+async function volumeToggleMute() {
+  if (!state.volume?.enabled || !state.volume.supportsMute) return;
+  state.volume = { ...state.volume, muted: !state.volume.muted };
+  renderVolume();
+  await controlAura('volume_mute');
+}
+
+function volumeSetPercent(rawPercent, { immediate = false } = {}) {
+  if (!state.volume?.enabled || !state.volume.supportsSet) return;
+  const pct = Math.max(0, Math.min(100, Math.round(Number(rawPercent) || 0)));
+  const level = pct / 100;
+  state.volume = { ...state.volume, level, muted: false };
+  $('volValue').textContent = `${pct}%`;
+  clearTimeout(state.volTimer);
+  const send = () => {
+    state.volTimer = null;
+    controlAura('volume_set', { level });
+  };
+  if (immediate) send();
+  else state.volTimer = setTimeout(send, 80);
+}
+
 /* ---------------- icons ---------------- */
 
 /* Material Symbols path data (24px grid, viewBox "0 -960 960 960").
@@ -639,7 +725,10 @@ const MS_ICONS = {
   refresh: "M480-160q-134 0-227-93t-93-227q0-134 93-227t227-93q69 0 132 28.5T720-690v-70q0-17 11.5-28.5T760-800q17 0 28.5 11.5T800-760v200q0 17-11.5 28.5T760-520H560q-17 0-28.5-11.5T520-560q0-17 11.5-28.5T560-600h128q-32-56-87.5-88T480-720q-100 0-170 70t-70 170q0 100 70 170t170 70q68 0 124.5-34.5T692-367q8-14 22.5-19.5t29.5-.5q16 5 23 21t-1 30q-41 80-117 128t-169 48Z",
   check: "m382-354 339-339q12-12 28-12t28 12q12 12 12 28.5T777-636L410-268q-12 12-28 12t-28-12L182-440q-12-12-11.5-28.5T183-497q12-12 28.5-12t28.5 12l142 143Z",
   cast: "M480-480Zm400-240v480q0 33-23.5 56.5T800-160H638q-17 0-28.5-11.5T598-200q0-17 11.5-28.5T638-240h162v-480H160v6q0 17-11.5 28.5T120-674q-17 0-28.5-11.5T80-714v-6q0-33 23.5-56.5T160-800h640q33 0 56.5 23.5T880-720ZM320-160q-16 0-28-9.5T277-195q-11-63-56.5-107T112-357q-15-2-23.5-14.5T80-400q0-17 11-28.5t26-9.5q94 12 160.5 79T357-198q2 16-9 27t-28 11Zm160 0q-17 0-28.5-11T438-199q-14-128-104.5-217T115-518q-16-2-25.5-14T80-560q0-17 10.5-29t25.5-10q161 13 274 125t128 273q2 17-9.5 29T480-160Zm-350 0q-21 0-35.5-14.5T80-210q0-21 14.5-35.5T130-260q21 0 35.5 14.5T180-210q0 21-14.5 35.5T130-160Z",
-  playlist_play: "M160-320q-17 0-28.5-11.5T120-360q0-17 11.5-28.5T160-400h240q17 0 28.5 11.5T440-360q0 17-11.5 28.5T400-320H160Zm0-160q-17 0-28.5-11.5T120-520q0-17 11.5-28.5T160-560h400q17 0 28.5 11.5T600-520q0 17-11.5 28.5T560-480H160Zm0-160q-17 0-28.5-11.5T120-680q0-17 11.5-28.5T160-720h400q17 0 28.5 11.5T600-680q0 17-11.5 28.5T560-640H160Zm511 499q-5 3-10 3t-10-2q-5-2-8-6.5t-3-10.5v-246q0-6 3-10.5t8-6.5q5-2 10-2t10 3l184 122q5 3 7 7.5t2 9.5q0 5-2 9.5t-7 7.5L671-141Z"
+  playlist_play: "M160-320q-17 0-28.5-11.5T120-360q0-17 11.5-28.5T160-400h240q17 0 28.5 11.5T440-360q0 17-11.5 28.5T400-320H160Zm0-160q-17 0-28.5-11.5T120-520q0-17 11.5-28.5T160-560h400q17 0 28.5 11.5T600-520q0 17-11.5 28.5T560-480H160Zm0-160q-17 0-28.5-11.5T120-680q0-17 11.5-28.5T160-720h400q17 0 28.5 11.5T600-680q0 17-11.5 28.5T560-640H160Zm511 499q-5 3-10 3t-10-2q-5-2-8-6.5t-3-10.5v-246q0-6 3-10.5t8-6.5q5-2 10-2t10 3l184 122q5 3 7 7.5t2 9.5q0 5-2 9.5t-7 7.5L671-141Z",
+  volume_up: "M760-481q0-83-44-151.5T598-735q-15-7-22-21.5t-2-29.5q6-16 21.5-23t31.5 0q97 43 155 131.5T840-481q0 108-58 196.5T627-153q-16 7-31.5 0T574-176q-5-15 2-29.5t22-21.5q74-34 118-102.5T760-481ZM280-360H160q-17 0-28.5-11.5T120-400v-160q0-17 11.5-28.5T160-600h120l132-132q19-19 43.5-8.5T480-703v446q0 27-24.5 37.5T412-228L280-360Zm380-120q0 42-19 79.5T591-339q-10 6-20.5.5T560-356v-250q0-12 10.5-17.5t20.5.5q31 25 50 63t19 80ZM400-606l-86 86H200v80h114l86 86v-252ZM300-480Z",
+  volume_down: "M360-360H240q-17 0-28.5-11.5T200-400v-160q0-17 11.5-28.5T240-600h120l132-132q19-19 43.5-8.5T560-703v446q0 27-24.5 37.5T492-228L360-360Zm380-120q0 42-19 79.5T671-339q-10 6-20.5.5T640-356v-250q0-12 10.5-17.5t20.5.5q31 25 50 63t19 80ZM480-606l-86 86H280v80h114l86 86v-252ZM380-480Z",
+  volume_off: "M671-177q-11 7-22 13t-23 11q-15 7-30.5 0T574-176q-6-15 1.5-29.5T598-227q7-3 13-6.5t12-7.5L480-368v111q0 27-24.5 37.5T412-228L280-360H160q-17 0-28.5-11.5T120-400v-160q0-17 11.5-28.5T160-600h88L84-764q-11-11-11-28t11-28q11-11 28-11t28 11l680 680q11 11 11 28t-11 28q-11 11-28 11t-28-11l-93-93Zm89-304q0-83-44-151.5T598-735q-15-7-22-21.5t-2-29.5q6-16 21.5-23t31.5 0q97 43 155 131t58 197q0 33-6 65.5T817-353q-8 22-24.5 27.5t-30.5.5q-14-5-22.5-18t-.5-30q11-26 16-52.5t5-55.5ZM591-623q33 21 51 63t18 80v10q0 5-1 10-2 13-14 17t-22-6l-51-51q-6-6-9-13.5t-3-15.5v-77q0-12 10.5-17.5t20.5.5Zm-201-59q-6-6-6-14t6-14l22-22q19-19 43.5-8.5T480-703v63q0 14-12 19t-22-5l-56-56Zm10 328v-94l-72-72H200v80h114l86 86Zm-36-130Z"
 };
 
 function msIcon(name, cls = 'ic') {
@@ -1252,9 +1341,11 @@ async function pollMirror() {
     // Until the picker has found the remembered TV, the snapshot may be another TV's.
     if (!state.target && store.get('targetKey')) return;
     state.aura = snapshot;
+    state.volume = snapshot.volume || null;
     state.queue = snapshot.queue || [];
     state.queueIndex = snapshot.queueIndex || 0;
     renderQueue();
+    renderVolume();
     if (state.mirrorOn) applyMirror(snapshot);
   } catch {
     /* TV asleep or Aura closed — keep the local view as it is */
@@ -1518,6 +1609,18 @@ $('autoChk').addEventListener('change', e => {
 
 $('npSeek').addEventListener('input', () => { state.seeking = true; });
 $('npSeek').addEventListener('change', e => doSeek(Number(e.target.value)).finally(() => { state.seeking = false; }));
+
+$('btnVolMute').addEventListener('click', volumeToggleMute);
+$('btnVolDown').addEventListener('click', () => volumeStep(-1));
+$('btnVolUp').addEventListener('click', () => volumeStep(1));
+$('volSlider').addEventListener('input', e => {
+  state.volDragging = true;
+  volumeSetPercent(e.target.value);
+});
+$('volSlider').addEventListener('change', e => {
+  state.volDragging = false;
+  volumeSetPercent(e.target.value, { immediate: true });
+});
 
 let searchTimer = null;
 $('search').addEventListener('input', () => {
