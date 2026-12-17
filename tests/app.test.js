@@ -729,6 +729,65 @@ test('switching TVs drops the linked TV\'s smart playlists, and switching back b
   assert.deepEqual(shown(), ['smart:fav', 'x1', 'x2']);
 });
 
+test('a TV recognized as the linked one only later brings its smart playlists, without picking it again', async () => {
+  const app = loadApp(() => null, { lib: 'playlists' });
+  app.respondWith('/api/aura/smart-playlists', { playlists: [{ id: 'smart:fav', name: 'Fav', covers: [] }] });
+  app.respondWith('/api/targets', { targets: [] });
+  // Jellyfin behind NAT: until it reports this browser's address, the TV's looks like another TV's.
+  const tv = { Id: 's1', Client: 'Aura', SupportsRemoteControl: true, DeviceId: 'tv', DeviceName: 'Living Room TV', RemoteEndPoint: '172.28.0.1' };
+  const own = { Id: 'me', Client: 'Aura Remote', DeviceId: app.run(`state.deviceId`), RemoteEndPoint: null };
+  app.respondWith('/Sessions', [tv, own]);
+  await app.run(`refreshTargets()`);
+  await app.run(`loadLibrary()`);
+  const shown = () => [...app.run(`$('libraryBody').innerHTML`).matchAll(/data-playlist="([^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual(shown(), ['x1', 'x2']);
+  const settle = () => new Promise(done => setImmediate(done));
+
+  own.RemoteEndPoint = '172.28.0.1';
+  await app.run(`refreshTargets()`);
+  await settle();
+  assert.equal(app.run(`state.target.key`), 'aura:s1');
+  assert.deepEqual(shown(), ['smart:fav', 'x1', 'x2']);
+
+  // The same, when it is the mirror link that names the TV.
+  const named = loadApp(() => null, { lib: 'playlists' });
+  named.respondWith('/api/aura/smart-playlists', { playlists: [{ id: 'smart:fav', name: 'Fav', covers: [] }] });
+  named.run(`state.link = { address: '127.0.0.1:8099', deviceName: '', loaded: true }`);
+  named.select('aura:s1');
+  await named.run(`loadLibrary()`);
+  assert.ok(!named.calls.some(c => c.url.includes('smart-playlists')));
+  await named.run(`pollMirror()`);
+  await settle();
+  assert.match(named.run(`$('libraryBody').innerHTML`), /data-playlist="smart:fav"/);
+});
+
+test('a playlist grid loaded before pairing gets the smart playlists once the TV allows the remote', async () => {
+  let paired = false;
+  const app = loadApp(call => {
+    if (call.url.endsWith('/api/aura/pair')) {
+      paired = true;
+      return { ok: true, status: 200, json: async () => ({ paired: true, device: 'Living Room TV' }), text: async () => '' };
+    }
+    if (call.url.includes('smart-playlists') && !paired) return { ok: false, status: 401, json: async () => ({}), text: async () => '' };
+    return null;
+  }, { lib: 'playlists' });
+  app.respondWith('/api/aura/smart-playlists', { playlists: [{ id: 'smart:fav', name: 'Fav', covers: [] }] });
+  app.select('aura:s1');
+  await app.run(`loadLibrary()`);
+  assert.doesNotMatch(app.run(`$('libraryBody').innerHTML`), /smart:fav/);
+  await app.run(`pairWithTv()`);
+  await new Promise(done => setImmediate(done));
+  assert.match(app.run(`$('libraryBody').innerHTML`), /data-playlist="smart:fav"/);
+
+  // Another TV gains nothing from the pairing: no request for the linked TV's playlists.
+  const other = loadApp(() => null, { lib: 'playlists' });
+  other.select('aura:s2');
+  await other.run(`loadLibrary()`);
+  await other.run(`pairWithTv()`);
+  await new Promise(done => setImmediate(done));
+  assert.ok(!other.calls.some(c => c.url.includes('smart-playlists')));
+});
+
 test('a library load overtaken by a newer one, or by a target switch, is dropped', async () => {
   const gate = deferred();
   const app = loadApp(call => (call.url.includes('smart-playlists') ? gate.promise : null), { lib: 'playlists' });

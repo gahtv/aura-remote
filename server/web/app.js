@@ -69,6 +69,9 @@ const state = {
   sheetTracks: [],
   // Playlists that exist only in Aura on the linked TV: { id, name, covers }.
   smart: [],
+  // Whether the target was the linked TV when the Playlists grid was last loaded;
+  // null until it has been loaded once.
+  smartLinked: null,
   // Bumped by every loadLibrary(): an older call that finishes late is dropped.
   libraryRequest: 0,
   timer: null,
@@ -353,6 +356,7 @@ async function loadLink() {
     if (res.ok) {
       state.link.address = (await res.json()).link || '';
       state.link.loaded = true;
+      refreshSmartPlaylists();
     }
   } catch { /* bridge unreachable — retried on the next mirror poll */ }
   finally { state.link.loading = false; }
@@ -432,6 +436,9 @@ async function refreshTargets() {
   if (state.target?.key !== previousKey) {
     clearTargetView();
     renderQueue(true);
+  } else {
+    // Same TV, but this browser's address may be new and make it the linked one.
+    refreshSmartPlaylists();
   }
   renderTargetLabel();
 }
@@ -445,10 +452,20 @@ function clearTargetView() {
   state.queueSig = '';
   state.mirrorSig = '';
   $('dpadMsg').textContent = '';
-  // Smart playlists belong to the linked TV: drop them, or fetch them when it is picked.
-  const hadSmart = state.smart.length > 0;
-  state.smart = [];
-  if (state.lib === 'playlists' && !$('search').value.trim() && (hadSmart || linkReachesTarget())) loadLibrary();
+  refreshSmartPlaylists();
+}
+
+// Smart playlists belong to the linked TV: the grid drops them, or fetches them,
+// whenever the target stops or starts being that TV. Picking another TV is one
+// way; the same TV can also be recognized as linked only later, once Jellyfin
+// reports this browser's address or the mirror link the TV's name. A pairing
+// that has just succeeded makes the TV answer where it refused before.
+function refreshSmartPlaylists({ paired = false } = {}) {
+  const linked = linkReachesTarget();
+  if (!linked) state.smart = [];
+  const changed = state.smartLinked !== null && linked !== state.smartLinked;
+  if (!changed && !(paired && linked)) return;
+  if (state.lib === 'playlists' && !$('search').value.trim()) loadLibrary();
 }
 
 function renderTargetLabel() {
@@ -912,6 +929,7 @@ async function loadLibrary() {
   const body = $('libraryBody');
   const term = $('search').value.trim();
   body.innerHTML = `<div class="muted small" style="padding:8px 4px">${tr('Loading…')}</div>`;
+  if (state.lib === 'playlists' && !term) state.smartLinked = linkReachesTarget();
 
   const base = `/Users/${state.userId}/Items?Recursive=true&Limit=200&ImageTypeLimit=1&EnableImageTypes=Primary&SortBy=SortName`;
   let url;
@@ -1328,6 +1346,7 @@ async function pollMirror() {
     state.deviceName = snapshot.deviceName || state.deviceName;
     state.link.deviceName = snapshot.deviceName || state.link.deviceName;
     if (!state.link.loaded) loadLink();
+    refreshSmartPlaylists();
     // The link always answers for its own TV; another selected TV keeps the
     // queue Jellyfin reports for it and is never mirrored from this snapshot.
     if (!linkReachesTarget()) return;
@@ -1376,6 +1395,8 @@ async function pairWithTv() {
     state.unpaired = false;
     toast(tr('Paired with {device}', { device: data.device || tr('the TV') }));
     pollMirror();
+    // Before pairing the TV refused its smart playlists: ask again.
+    refreshSmartPlaylists({ paired: true });
   } catch (e) {
     state.pairError = e.message || tr('no answer from the TV');
   } finally {
