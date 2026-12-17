@@ -1,7 +1,7 @@
 /* Interface language.
  *
  * Per-locale dictionaries live in server/web/i18n/<locale>.json (en.json is the
- * source file for Weblate). The English text is the key: tr('Queued {n} tracks',
+ * source file for Crowdin). The English text is the key: tr('Queued {n} tracks',
  * { n }) returns its translation for the browser's language, falling back to
  * English when a key or locale is missing. The static page is translated once
  * the locale file loads.
