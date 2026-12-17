@@ -67,6 +67,8 @@ const state = {
   detailRequest: null,
   // The tracks of the open sheet, in the order they play.
   sheetTracks: [],
+  // The Jellyfin playlist the detail sheet shows, which its heart marks; null otherwise.
+  sheetPlaylist: null,
   timer: null,
 };
 
@@ -639,6 +641,8 @@ const MS_ICONS = {
   refresh: "M480-160q-134 0-227-93t-93-227q0-134 93-227t227-93q69 0 132 28.5T720-690v-70q0-17 11.5-28.5T760-800q17 0 28.5 11.5T800-760v200q0 17-11.5 28.5T760-520H560q-17 0-28.5-11.5T520-560q0-17 11.5-28.5T560-600h128q-32-56-87.5-88T480-720q-100 0-170 70t-70 170q0 100 70 170t170 70q68 0 124.5-34.5T692-367q8-14 22.5-19.5t29.5-.5q16 5 23 21t-1 30q-41 80-117 128t-169 48Z",
   check: "m382-354 339-339q12-12 28-12t28 12q12 12 12 28.5T777-636L410-268q-12 12-28 12t-28-12L182-440q-12-12-11.5-28.5T183-497q12-12 28.5-12t28.5 12l142 143Z",
   cast: "M480-480Zm400-240v480q0 33-23.5 56.5T800-160H638q-17 0-28.5-11.5T598-200q0-17 11.5-28.5T638-240h162v-480H160v6q0 17-11.5 28.5T120-674q-17 0-28.5-11.5T80-714v-6q0-33 23.5-56.5T160-800h640q33 0 56.5 23.5T880-720ZM320-160q-16 0-28-9.5T277-195q-11-63-56.5-107T112-357q-15-2-23.5-14.5T80-400q0-17 11-28.5t26-9.5q94 12 160.5 79T357-198q2 16-9 27t-28 11Zm160 0q-17 0-28.5-11T438-199q-14-128-104.5-217T115-518q-16-2-25.5-14T80-560q0-17 10.5-29t25.5-10q161 13 274 125t128 273q2 17-9.5 29T480-160Zm-350 0q-21 0-35.5-14.5T80-210q0-21 14.5-35.5T130-260q21 0 35.5 14.5T180-210q0 21-14.5 35.5T130-160Z",
+  favorite: "M 480 -147 Q 466 -147 451.5 -152 Q 437 -157 426 -168 L 357 -231 Q 251 -328 165.5 -423.5 Q 80 -519 80 -634 Q 80 -728 143 -791 Q 206 -854 300 -854 Q 353 -854 400 -831.5 Q 447 -809 480 -770 Q 513 -809 560 -831.5 Q 607 -854 660 -854 Q 754 -854 817 -791 Q 880 -728 880 -634 Q 880 -519 795 -423 Q 710 -327 602 -230 L 534 -168 Q 523 -157 508.5 -152 Q 494 -147 480 -147 Z M 442 -690 Q 413 -731 380 -752.5 Q 347 -774 300 -774 Q 240 -774 200 -734 Q 160 -694 160 -634 Q 160 -582 197 -523.5 Q 234 -465 285.5 -410 Q 337 -355 391.5 -307 Q 446 -259 480 -228 Q 514 -259 568.5 -307 Q 623 -355 674.5 -410 Q 726 -465 763 -523.5 Q 800 -582 800 -634 Q 800 -694 760 -734 Q 720 -774 660 -774 Q 613 -774 580 -752.5 Q 547 -731 518 -690 Q 511 -680 501 -675 Q 491 -670 480 -670 Q 469 -670 459 -675 Q 449 -680 442 -690 Z M 480 -501 Z",
+  favorite_fill: "M 480 -147 Q 466 -147 451.5 -152 Q 437 -157 426 -168 L 357 -231 Q 251 -328 165.5 -423.5 Q 80 -519 80 -634 Q 80 -728 143 -791 Q 206 -854 300 -854 Q 353 -854 400 -831.5 Q 447 -809 480 -770 Q 513 -809 560 -831.5 Q 607 -854 660 -854 Q 754 -854 817 -791 Q 880 -728 880 -634 Q 880 -519 795 -423 Q 710 -327 602 -230 L 534 -168 Q 523 -157 508.5 -152 Q 494 -147 480 -147 Z",
   playlist_play: "M160-320q-17 0-28.5-11.5T120-360q0-17 11.5-28.5T160-400h240q17 0 28.5 11.5T440-360q0 17-11.5 28.5T400-320H160Zm0-160q-17 0-28.5-11.5T120-520q0-17 11.5-28.5T160-560h400q17 0 28.5 11.5T600-520q0 17-11.5 28.5T560-480H160Zm0-160q-17 0-28.5-11.5T120-680q0-17 11.5-28.5T160-720h400q17 0 28.5 11.5T600-680q0 17-11.5 28.5T560-640H160Zm511 499q-5 3-10 3t-10-2q-5-2-8-6.5t-3-10.5v-246q0-6 3-10.5t8-6.5q5-2 10-2t10 3l184 122q5 3 7 7.5t2 9.5q0 5-2 9.5t-7 7.5L671-141Z"
 };
 
@@ -912,7 +916,8 @@ async function loadLibrary() {
   } else if (state.lib === 'artists') {
     url = `${base}&IncludeItemTypes=MusicArtist`;
   } else if (state.lib === 'playlists') {
-    url = `${base}&IncludeItemTypes=Playlist&MediaTypes=Audio`;
+    // Favorites first, as on the TV.
+    url = `${base.replace('SortBy=SortName', 'SortBy=IsFavoriteOrLiked,SortName&SortOrder=Descending,Ascending')}&IncludeItemTypes=Playlist&MediaTypes=Audio`;
   } else if (state.lib === 'recent') {
     // Jellyfin's play history: what Aura's "Recently played" shelf shows.
     url = `/Users/${state.userId}/Items?Recursive=true&Limit=100&ImageTypeLimit=1&EnableImageTypes=Primary&IncludeItemTypes=Audio&Filters=IsPlayed&SortBy=DatePlayed&SortOrder=Descending&Fields=Album,Artists,AlbumId,UserData`;
@@ -960,7 +965,7 @@ function playlistCard(p) {
   return `
     <div class="album" data-playlist="${p.Id}">
       ${albumArtwork(p, 320)}
-      <div class="t">${escapeHtml(p.Name)}</div>
+      <div class="t">${p.UserData?.IsFavorite ? msIcon('favorite_fill', 'fav') : ''}${escapeHtml(p.Name)}</div>
     </div>`;
 }
 
@@ -1045,7 +1050,7 @@ function renderBio(item) {
 function openSheet(id) { $(id).classList.remove('hidden'); }
 function closeSheet(id) {
   $(id).classList.add('hidden');
-  if (id === 'detailSheet') state.detailRequest = null;
+  if (id === 'detailSheet') { state.detailRequest = null; state.sheetPlaylist = null; }
 }
 
 function openDetailSheet() {
@@ -1110,6 +1115,7 @@ async function openAlbum(albumId, fromMirror = false) {
   const tracks = trackRes.ok ? (await trackRes.json()).Items || [] : [];
   if (state.detailRequest !== request) return;
   state.sheetTracks = tracks.map(t => t.Id);
+  state.sheetPlaylist = null;
 
   $('sheetTitle').textContent = album.Name || '';
   $('sheetSub').textContent = [album.AlbumArtist || album.Artists?.join(', '), album.ProductionYear].filter(Boolean).join(' · ');
@@ -1142,6 +1148,31 @@ async function showPlaylist(request, playlist) {
   renderPlaylistSheet(playlist, tracks);
 }
 
+// The heart speaks for itself on screen; a screen reader needs the words.
+const srOnly = text => `<span class="sr-only">${text}</span>`;
+
+// Also the button's title, so a mouse gets a tooltip.
+const favoriteText = playlist => (playlist.UserData?.IsFavorite ? tr('Remove from favorites') : tr('Add to favorites'));
+
+function favoriteLabel(playlist) {
+  return (playlist.UserData?.IsFavorite ? msIcon('favorite_fill', 'ic fav') : msIcon('favorite')) + srOnly(favoriteText(playlist));
+}
+
+async function toggleFavoritePlaylist(button) {
+  const playlist = state.sheetPlaylist;
+  if (!playlist || button.disabled) return;
+  const favorite = !playlist.UserData?.IsFavorite;
+  button.disabled = true;
+  const res = await api(`/Users/${state.userId}/FavoriteItems/${playlist.Id}`, { method: favorite ? 'POST' : 'DELETE' })
+    .catch(() => null);
+  button.disabled = false;
+  if (!res?.ok) { toast(tr("Couldn't change the favorite")); return; }
+  playlist.UserData = { ...playlist.UserData, IsFavorite: favorite };
+  button.innerHTML = favoriteLabel(playlist);
+  button.title = favoriteText(playlist);
+  if (state.lib === 'playlists' && !$('search').value.trim()) await loadLibrary();
+}
+
 function renderPlaylistSheet(playlist, tracks) {
   state.sheetTracks = tracks.map(t => t.Id);
   $('sheetTitle').textContent = playlist.Name || '';
@@ -1151,6 +1182,11 @@ function renderPlaylistSheet(playlist, tracks) {
   $('sheetActions').innerHTML = tracks.length ? `
     <button class="btn primary" data-sheet-play="all">${msIcon('play_arrow')}${tr('Play')}</button>
     <button class="btn" data-sheet-play="shuffle">${msIcon('shuffle')}${tr('Shuffle')}</button>` : '';
+  // Smart playlists exist only in Aura: Jellyfin cannot mark them.
+  state.sheetPlaylist = playlist.Type === 'Playlist' ? playlist : null;
+  if (state.sheetPlaylist) {
+    $('sheetActions').innerHTML += `<button class="btn icon" data-favorite title="${favoriteText(playlist)}">${favoriteLabel(playlist)}</button>`;
+  }
   $('sheetList').innerHTML = tracks.map((t, i) => sheetRow(t, i, { number: i + 1 })).join('')
     || `<div class="muted small">${tr('No tracks.')}</div>`;
   openDetailSheet();
@@ -1169,6 +1205,7 @@ async function openArtist(artistId, fromMirror = false) {
   const tracks = trackRes.ok ? (await trackRes.json()).Items || [] : [];
   if (state.detailRequest !== request) return;
   state.sheetTracks = tracks.map(t => t.Id);
+  state.sheetPlaylist = null;
 
   $('sheetTitle').textContent = artist.Name || '';
   $('sheetSub').textContent = tr('{albums} albums · {tracks} top tracks', { albums: albums.length, tracks: tracks.length });
@@ -1611,6 +1648,8 @@ document.addEventListener('click', e => {
 
   if (e.target.closest('#rescan')) { refreshTargets().then(renderDeviceList); return; }
 
+  const favorite = e.target.closest('[data-favorite]');
+  if (favorite) { toggleFavoritePlaylist(favorite); return; }
   const sheetPlay = e.target.closest('[data-sheet-play]');
   if (sheetPlay) {
     if (sheetPlay.dataset.sheetPlay === 'shuffle') shuffleSheet(); else playSheet();
