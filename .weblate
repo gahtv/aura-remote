@@ -7,4 +7,4 @@
 #   VCS:                      GitHub pull request
 [weblate]
 url = https://hosted.weblate.org/api/
-translation = aura/aura-remote
+translation = aura-music-player/aura-remote

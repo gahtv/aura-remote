@@ -33,7 +33,7 @@ Personal project, but PRs are welcome. Ground rules:
 
 ## Translations
 
-Translations are managed on [Hosted Weblate](https://hosted.weblate.org/projects/aura/aura-remote/).
+Translations are managed on [Hosted Weblate](https://hosted.weblate.org/projects/aura-music-player/).
 Manual translation PRs are no longer needed: new English strings in `server/web/i18n/en.json`
 surface automatically in Weblate, and completed translations come back as a single maintained PR.
 
