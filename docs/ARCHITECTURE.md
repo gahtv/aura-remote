@@ -127,7 +127,13 @@ Three credentials exist in the system, and none is shared with the wrong party:
 3. **Aura pairing token** — minted only when someone approves the on-TV prompt (`POST
    /api/aura/pair` → Aura's `POST /pair/request`). Persisted in Aura's app preferences and on
    the bridge in `AURA_TOKEN_FILE` (default `/data/aura_token`, mode `0600`). It never leaves
-   the bridge, so browsers cannot read or replay it.
+   the bridge, so browsers cannot read or replay it. The Jellyfin user who asked for the pairing
+   is recorded with it in `AURA_OWNER_FILE` (default `/data/aura_owner`), or named by
+   `AURA_OWNER`. Aura's smart playlists are built from the TV account's favorites and plays, and
+   the mirror link does not say who is signed in on the TV, so only that user gets them. A token
+   paired before owners were recorded serves them to no one until `AURA_OWNER` names the user or
+   the TV is paired again (remove `AURA_TOKEN_FILE`), and a bridge session from before then needs
+   a new sign-in.
 
 ### Revoking access
 
@@ -169,7 +175,7 @@ See [PROTOCOL.md](PROTOCOL.md) for Aura's port-8099 contract behind these endpoi
 | `GET` | `/api/aura/paired` | — | Whether the bridge holds a pairing token, plus `AURA_LINK`. |
 | `POST` | `/api/aura/pair` | `{name}` | Requests pairing on the TV; blocks up to 100 s while the 90 s TV prompt is open. |
 | `GET` | `/api/aura/state` | — | Proxies Aura's screen, playback, lyrics-face, and queue snapshot. |
-| `GET` | `/api/aura/smart-playlists` | `?id=` optional | Aura's own rule-based playlists; with `id`, the tracks of one. Empty with an Aura that has none. |
+| `GET` | `/api/aura/smart-playlists` | `?id=` optional | Aura's own rule-based playlists; with `id`, the tracks of one. Empty with an Aura that has none. `403` for any user but the one who paired the TV. |
 | `POST` | `/api/aura/control` | `{action, position?, index?, on?, mode?}` | Proxies semantic playback controls (`play`, `pause`, `playpause`, `next`, `prev`, `seek`, `skip`, `shuffle`, `repeat`). |
 | `POST` | `/api/aura/navigate` | `{screen, itemId?}` | Moves Aura to a screen or item detail view. |
 | `POST` | `/api/aura/input` | `{key}` | Dispatches in-app D-pad keys (`up`, `down`, `left`, `right`, `center` → `select`, `back`, `home`, `playpause`). |
