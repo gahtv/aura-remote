@@ -178,6 +178,8 @@ Nothing is hardcoded, and each feature reports itself as unconfigured until set
 | `BRIDGE_PORT` | No | Host port for the UI and API (default `8100`). |
 | `AURA_TOKEN_FILE` | No | Path to store the Aura pairing token (default `/data/aura_token`). |
 | `AURA_TOKEN` | No | Static pairing token to use instead of `AURA_TOKEN_FILE` (skips pairing; not saved). |
+| `AURA_OWNER_FILE` | No | Path to store which Jellyfin user paired the TV (default `/data/aura_owner`). Only that user sees Aura's smart playlists. |
+| `AURA_OWNER` | No | Jellyfin user id that sees Aura's smart playlists when no pairing through the bridge recorded one, as with `AURA_TOKEN`. |
 | `AURA_ACTIVITY` | No | Android activity started by `/api/launch` (default `com.hans.aura/.MainActivity`). |
 | `SESSIONS_FILE` | No | Path to store bridge sessions (default `/data/sessions.json`). |
 
