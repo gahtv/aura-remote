@@ -33,9 +33,10 @@ Personal project, but PRs are welcome. Ground rules:
 
 ## Translations
 
-Translations are managed on [Crowdin](https://crowdin.com/project/aura-music-player).
-Manual translation PRs are no longer needed: new English strings in `server/web/i18n/en.json`
-surface automatically in Crowdin, and completed translations come back as a single maintained PR.
+To add a new language or improve existing translations, head to
+[Crowdin](https://crowdin.com/project/aura-music-player) — manual translation PRs are no longer
+needed. New English strings in `server/web/i18n/en.json` surface automatically in Crowdin, and
+completed translations come back as a single maintained PR.
 
 When adding or changing UI text in a code PR, wrap dynamic strings in `tr(...)` and update
 `server/web/i18n/en.json` (`tests/i18n.test.js` checks that `en.json` stays in sync). Missing
