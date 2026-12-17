@@ -93,7 +93,7 @@
     'Library unavailable.': 'Libreria non disponibile.',
     'Nothing here.': 'Non c\'è niente qui.',
     'Nothing played yet.': 'Nessun brano ascoltato finora.',
-    'Smart playlist': 'Playlist intelligente',
+    'Smart playlist': 'Playlist smart',
     "The TV can't open this playlist right now": 'La TV non riesce ad aprire questa playlist adesso',
     'No playlists.': 'Nessuna playlist.',
     'No artists.': 'Nessun artista.',
