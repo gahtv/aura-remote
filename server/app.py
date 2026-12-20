@@ -12,13 +12,16 @@ filtered, so STATIC_TARGETS lists hosts to probe directly.
 """
 
 import asyncio
+import contextlib
 import hashlib
 import json
+import logging
 import os
 import re
 import secrets
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.error
@@ -72,8 +75,31 @@ ALLOWED_SERVERS = [
 ]
 DEFAULT_JELLYFIN_URL = os.environ.get("DEFAULT_JELLYFIN_URL", "").rstrip("/")
 
+log = logging.getLogger("aura_remote")
+
 _sessions: dict[str, dict] = {}
 _sessions_lock = threading.Lock()
+
+
+def _write_private(path: str, text: str) -> None:
+    """Replace path with text in one step, readable by this user only.
+
+    The file is written beside the target and renamed over it, so a crash or a
+    concurrent reader never sees half of it. A bare file name lives in the
+    working directory.
+    """
+    directory = os.path.dirname(path) or "."
+    os.makedirs(directory, exist_ok=True)
+    fd, temp = tempfile.mkstemp(dir=directory, prefix=".tmp-")
+    try:
+        with os.fdopen(fd, "w") as fh:
+            fh.write(text)
+        os.chmod(temp, 0o600)
+        os.replace(temp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temp)
+        raise
 
 
 def _load_sessions() -> None:
@@ -89,12 +115,9 @@ def _load_sessions() -> None:
 
 def _save_sessions() -> None:
     try:
-        os.makedirs(os.path.dirname(SESSIONS_FILE), exist_ok=True)
-        with open(SESSIONS_FILE, "w") as fh:
-            json.dump(_sessions, fh)
-        os.chmod(SESSIONS_FILE, 0o600)
-    except OSError:
-        pass
+        _write_private(SESSIONS_FILE, json.dumps(_sessions))
+    except OSError as exc:
+        log.warning("could not save bridge sessions to %s: %s", SESSIONS_FILE, exc)
 
 
 _load_sessions()
@@ -115,12 +138,9 @@ def _save_token(token: str) -> None:
     global _AURA_TOKEN
     _AURA_TOKEN = token
     try:
-        os.makedirs(os.path.dirname(AURA_TOKEN_FILE), exist_ok=True)
-        with open(AURA_TOKEN_FILE, "w") as fh:
-            fh.write(token)
-        os.chmod(AURA_TOKEN_FILE, 0o600)
-    except OSError:
-        pass
+        _write_private(AURA_TOKEN_FILE, token)
+    except OSError as exc:
+        log.warning("could not save the Aura pairing token to %s: %s", AURA_TOKEN_FILE, exc)
 
 
 _AURA_TOKEN = _load_token()
@@ -130,15 +150,22 @@ def _token_digest(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def _save_owner(user_id: str) -> None:
-    """Bind the current pairing token to the Jellyfin user that asked for it."""
+def _save_owner(user_id: str, token: str) -> None:
+    """Bind a pairing token to the Jellyfin user that asked for it."""
+    if not user_id:
+        # An owner nobody can match would hide the smart playlists from everyone.
+        raise ValueError("a pairing owner needs a Jellyfin user id")
     try:
-        os.makedirs(os.path.dirname(AURA_OWNER_FILE), exist_ok=True)
-        with open(AURA_OWNER_FILE, "w") as fh:
-            json.dump({"user": user_id, "token": _token_digest(_AURA_TOKEN)}, fh)
-        os.chmod(AURA_OWNER_FILE, 0o600)
-    except OSError:
-        pass
+        _write_private(AURA_OWNER_FILE, json.dumps({"user": user_id, "token": _token_digest(token)}))
+    except OSError as exc:
+        log.warning("could not save the pairing owner to %s: %s", AURA_OWNER_FILE, exc)
+
+
+# Held from the request to Aura until its token and owner are saved: Aura asks
+# the TV one prompt at a time and every Allow replaces the previous token, so
+# saving in the same order keeps the bridge on the token Aura accepts, bound to
+# the account that received it.
+_pairing_lock = threading.Lock()
 
 
 def _aura_owner() -> str:
@@ -403,12 +430,23 @@ async def require_bridge_session(request: Request, call_next):
     path = request.url.path
     open_paths = ("/api/health", "/api/session", "/api/config")
     if path.startswith("/api/") and not path.startswith(open_paths):
-        sid = request.cookies.get("aura_remote")
-        with _sessions_lock:
-            session = _sessions.get(sid) if sid else None
-        if not session or time.time() - session.get("created", 0) > SESSION_TTL:
+        if not _live_session(request):
             return JSONResponse({"detail": "bridge login required"}, status_code=401)
     return await call_next(request)
+
+
+def _live_session(request: Request) -> Optional[dict]:
+    """The request's bridge session, unless it has expired or predates user ids.
+
+    Sessions issued before the bridge recorded the Jellyfin user id cannot be
+    told apart, so they sign in again rather than act as nobody in particular.
+    """
+    sid = request.cookies.get("aura_remote")
+    with _sessions_lock:
+        session = _sessions.get(sid) if sid else None
+    if not session or not session.get("userId") or time.time() - session.get("created", 0) > SESSION_TTL:
+        return None
+    return session
 
 
 class BridgeLogin(BaseModel):
@@ -442,6 +480,9 @@ def session_login(req: BridgeLogin, response: Response):
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(503, f"Jellyfin unreachable: {exc}") from exc
 
+    if not me.get("Id"):
+        # A session without its user cannot own a pairing; _live_session refuses it.
+        raise HTTPException(502, "Jellyfin did not say which user the token belongs to")
     sid = secrets.token_urlsafe(32)
     with _sessions_lock:
         _sessions[sid] = {
@@ -456,17 +497,12 @@ def session_login(req: BridgeLogin, response: Response):
 
 
 def _session_user_id(request: Request) -> str:
-    sid = request.cookies.get("aura_remote")
-    with _sessions_lock:
-        session = _sessions.get(sid) if sid else None
-    return (session or {}).get("userId") or ""
+    return (_live_session(request) or {}).get("userId") or ""
 
 
 @app.get("/api/session")
 def session_state(request: Request):
-    sid = request.cookies.get("aura_remote")
-    with _sessions_lock:
-        session = _sessions.get(sid) if sid else None
+    session = _live_session(request)
     if not session:
         return {"authenticated": False}
     return {"authenticated": True, "user": session.get("user"), "since": session.get("created")}
@@ -785,22 +821,28 @@ def aura_paired():
 @app.post("/api/aura/pair")
 def aura_pair(req: PairRequest, request: Request):
     """USB-debugging style: the TV asks the user, and only Allow returns a token."""
+    # Who asked, read now: the session may be gone once the TV answers.
+    user_id = _session_user_id(request)
+    if not user_id:
+        raise HTTPException(401, "bridge login required")
     params = urllib.parse.urlencode({"name": req.name})
-    try:
-        # Generous timeout: this blocks while the prompt is on screen.
-        with _aura_request(f"/pair/request?{params}", method="POST", timeout=100) as resp:
-            data = json.load(resp)
-    except urllib.error.HTTPError as exc:
-        if exc.code == 403:
-            raise HTTPException(403, "the TV denied the pairing request") from exc
-        raise HTTPException(502, f"Aura returned {exc.code}") from exc
-    except HTTPException:
-        raise
-    except Exception as exc:  # noqa: BLE001
-        raise HTTPException(503, f"Aura mirror link unreachable: {exc}") from exc
+    with _pairing_lock:
+        try:
+            # Generous timeout: this blocks while the prompt is on screen.
+            with _aura_request(f"/pair/request?{params}", method="POST", timeout=100) as resp:
+                data = json.load(resp)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 403:
+                raise HTTPException(403, "the TV denied the pairing request") from exc
+            raise HTTPException(502, f"Aura returned {exc.code}") from exc
+        except HTTPException:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(503, f"Aura mirror link unreachable: {exc}") from exc
 
-    _save_token(data["token"])
-    _save_owner(_session_user_id(request))
+        token = data["token"]
+        _save_token(token)
+        _save_owner(user_id, token)
     return {"paired": True, "device": data.get("device"), "requested": req.name}
 
 
