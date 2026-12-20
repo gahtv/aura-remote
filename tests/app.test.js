@@ -843,6 +843,25 @@ test('a TV that refuses its smart playlists is not asked again on every poll', a
   assert.equal(app.calls.filter(c => c.url.includes('smart-playlists')).length, 1);
 });
 
+test('signing out forgets the smart playlists and drops a library load still on the wire', async () => {
+  const gate = deferred();
+  const app = loadApp(call => (call.url.includes('smart-playlists') ? gate.promise : null), { lib: 'playlists' });
+  app.select('aura:s1');
+  const load = app.run(`loadLibrary()`);
+  await new Promise(done => setImmediate(done));
+  app.run(`state.detailRequest = { screen: 'collection', id: 'smart:fav' }`);
+  const before = app.run(`state.libraryRequest`);
+  await app.run(`logout()`);
+  gate.resolve({ ok: true, status: 200, json: async () => ({ playlists: [{ id: 'smart:fav', name: 'Fav' }] }) });
+  await load;
+  assert.ok(app.run(`state.libraryRequest`) > before);
+  assert.equal(app.run(`state.smart.length`), 0);
+  assert.equal(app.run(`state.smartLinked`), null);
+  assert.equal(app.run(`state.smartAnswered`), false);
+  assert.equal(app.run(`state.playlistItems`), null);
+  assert.equal(app.run(`state.detailRequest`), null);
+});
+
 test('smart covers without an image are skipped, and ids that are not strings are not smart', () => {
   const app = loadApp();
   const cover = n => ({ itemId: `c${n}`, tag: `t${n}` });

@@ -318,6 +318,14 @@ async function logout() {
   state.bridgeError = '';
   state.launching = false;
   state.launchError = '';
+  // What the account saw: a library load still on the wire belongs to it too.
+  state.libraryRequest++;
+  state.detailRequest = null;
+  state.smart = [];
+  state.smartLinked = null;
+  state.smartAnswered = false;
+  state.smartAsk = null;
+  state.playlistItems = null;
   store.set('bridgeLogoutPending', true);
   clearInterval(state.timer);
   clearInterval(state.mirrorTimer);
