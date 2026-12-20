@@ -77,6 +77,7 @@ tests/
   lyrics.test.js          Unit tests for LRC, enhanced LRC, TTML, Jellyfin cues, karaoke spans
   routing.test.js         Unit tests for host canonicalization, NAT matching, route selection
   test_cast_discovery.py  Pytest suite for Cast mDNS + static discovery and caching
+  test_smart_playlists.py Pytest suite for smart-playlist owner isolation and pairing persistence
 ```
 
 ---
@@ -132,8 +133,9 @@ Three credentials exist in the system, and none is shared with the wrong party:
    `AURA_OWNER`. Aura's smart playlists are built from the TV account's favorites and plays, and
    the mirror link does not say who is signed in on the TV, so only that user gets them. A token
    paired before owners were recorded serves them to no one until `AURA_OWNER` names the user or
-   the TV is paired again (remove `AURA_TOKEN_FILE`), and a bridge session from before then needs
-   a new sign-in.
+   the TV is paired again (remove `AURA_TOKEN_FILE`). Pairings are saved one at a time, each
+   token bound to the account that received it, and a bridge session from before user ids were
+   recorded is refused, so the PWA renews it with its Jellyfin token.
 
 ### Revoking access
 

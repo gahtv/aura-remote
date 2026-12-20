@@ -207,7 +207,7 @@ Run the test suites (Node 18+ for web tests, Python + dev requirements for bridg
 ```bash
 node --test tests/*.test.js
 server/.venv/bin/python -m pip install -r server/requirements-dev.txt
-server/.venv/bin/python -m pytest tests/test_cast_discovery.py
+server/.venv/bin/python -m pytest tests/
 ```
 
 | Read next | |
