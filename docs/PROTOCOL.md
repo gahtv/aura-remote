@@ -48,7 +48,8 @@ Parameters are passed as URL query strings, not JSON bodies.
 - `screen` is one of `home`, `artists`, `albums`, `tracks`, `playlists`, `search`, `settings`,
   `nowplaying`, `queue`, `collection`, `artist`. Aura's genre screens publish as `albums` and
   have no separate remote route.
-- `itemId` is set only for `collection` and `artist`. `title` is currently always `null`.
+- `itemId` is set only for `collection` and `artist`. It is a Jellyfin id, except for a smart playlist
+  open on the TV, where `collection` carries its `smart:<id>` (see below). `title` is currently always `null`.
 - With no player bound yet, `playing` is `false`, positions are `0`, and `track*` metadata may
   be `null`.
 - `lyrics` is `true` when Now Playing is showing the lyrics face rather than artwork — this is
@@ -72,7 +73,9 @@ order each time: play the list you showed. An unknown id returns `404`, a librar
 ### `POST /navigate?screen=<name>&itemId=<id>`
 
 Moves the TV. `screen` uses the same vocabulary as above (default `home`); `itemId` is required
-for `collection`/`artist`, which Aura resolves from Jellyfin before opening. Root destinations
+for `collection`/`artist`, which Aura resolves from Jellyfin before opening. For `collection` it
+may also be a smart playlist's `smart:<id>`, which Aura opens from its own rules; versions without
+smart playlists ignore it. Root destinations
 (library tabs, `search`, `settings`) replace the back stack; `nowplaying` and `queue` push onto
 it. Always returns `204` to acknowledge enqueueing — an unknown screen or an item screen
 without a valid `itemId` is ignored downstream.
