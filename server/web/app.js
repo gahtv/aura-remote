@@ -1184,7 +1184,9 @@ async function toggleFavoritePlaylist(button) {
   playlist.UserData = { ...playlist.UserData, IsFavorite: favorite };
   button.innerHTML = favoriteLabel(playlist);
   button.title = favoriteText(playlist);
-  if (state.lib === 'playlists' && !$('search').value.trim()) await loadLibrary();
+  // Redraw the cards behind the sheet: the Playlists tab, or search results
+  // (loadLibrary keeps the search term). Other tabs show no playlist cards.
+  if (state.lib === 'playlists' || $('search').value.trim()) await loadLibrary();
 }
 
 function renderPlaylistSheet(playlist, tracks) {
