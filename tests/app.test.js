@@ -617,15 +617,49 @@ test('the Playlists tab lists audio playlists and is remembered', async () => {
   assert.equal(loadApp(() => null, { lib: 'gone' }).run(`state.lib`), 'albums');
 });
 
-test('favorite playlists come first and the sheet marks and unmarks them', async () => {
+const playlistJson = items => ({ ok: true, status: 200, json: async () => ({ Items: items }), text: async () => '' });
+
+test('favorite playlists come first, then the rest by name, also after one is un-marked', async () => {
+  // As Jellyfin 10.11 stores them: Rock was a favorite and was un-marked
+  // (IsFavorite false saved), Ambient was never touched (no saved flag).
+  const jazz = { Id: 'jazz', Name: 'Jazz', UserData: { IsFavorite: true } };
+  const rock = { Id: 'rock', Name: 'Rock', UserData: { IsFavorite: false } };
+  const ambient = { Id: 'ambient', Name: 'Ambient', UserData: {} };
+  const app = loadApp(({ url }) => (url.includes('IncludeItemTypes=Playlist')
+    ? playlistJson(url.includes('Filters=IsFavorite') ? [jazz] : [ambient, jazz, rock])
+    : null), { lib: 'playlists' });
+  await app.run(`loadLibrary()`);
+
+  const order = [...app.run(`$('libraryBody').innerHTML`).matchAll(/data-playlist="([^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual(order, ['jazz', 'ambient', 'rock']);
+  assert.match(app.run(`$('libraryBody').innerHTML`), /data-playlist="jazz">[\s\S]*?class="fav"/);
+  const requests = app.jellyfinCalls().map(c => new URL(c.url).searchParams);
+  assert.equal(requests.length, 2);
+  for (const params of requests) {
+    assert.equal(params.get('SortBy'), 'SortName');
+    assert.equal(params.get('SortOrder'), null);
+  }
+  assert.deepEqual(requests.map(params => params.get('Filters')).sort(), ['IsFavorite', null].sort());
+});
+
+test('the favorites-first list keeps the 200-playlist limit', async () => {
+  const all = Array.from({ length: 200 }, (_, i) => ({ Id: `p${String(i).padStart(3, '0')}`, Name: `P${i}` }));
+  const zed = { Id: 'zed', Name: 'Zed', UserData: { IsFavorite: true } };
+  const app = loadApp(({ url }) => (url.includes('IncludeItemTypes=Playlist')
+    ? playlistJson(url.includes('Filters=IsFavorite') ? [zed] : all)
+    : null), { lib: 'playlists' });
+  await app.run(`loadLibrary()`);
+  const order = [...app.run(`$('libraryBody').innerHTML`).matchAll(/data-playlist="([^"]+)"/g)].map(m => m[1]);
+  assert.equal(order.length, 200);
+  assert.deepEqual(order.slice(0, 2), ['zed', 'p000']);
+  assert.equal(order.at(-1), 'p198');
+});
+
+test('the sheet marks and unmarks a playlist', async () => {
   const app = loadApp(() => null, { lib: 'playlists' });
   app.respondWith('/FavoriteItems/p1', { IsFavorite: true });
   app.respondWith('/Playlists/p1/Items', { Items: [] });
   app.respondWith('/Items/p1', { Id: 'p1', Name: 'Mix', Type: 'Playlist', UserData: { IsFavorite: false } });
-  await app.run(`loadLibrary()`);
-  const params = new URL(app.jellyfinCalls()[0].url).searchParams;
-  assert.equal(params.get('SortBy'), 'IsFavoriteOrLiked,SortName');
-  assert.equal(params.get('SortOrder'), 'Descending,Ascending');
   assert.match(app.run(`playlistCard({ Id: 'p', Name: 'P', UserData: { IsFavorite: true } })`), /class="fav"/);
   assert.doesNotMatch(app.run(`playlistCard({ Id: 'p', Name: 'P' })`), /class="fav"/);
 

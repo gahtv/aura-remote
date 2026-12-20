@@ -916,8 +916,7 @@ async function loadLibrary() {
   } else if (state.lib === 'artists') {
     url = `${base}&IncludeItemTypes=MusicArtist`;
   } else if (state.lib === 'playlists') {
-    // Favorites first, as on the TV.
-    url = `${base.replace('SortBy=SortName', 'SortBy=IsFavoriteOrLiked,SortName&SortOrder=Descending,Ascending')}&IncludeItemTypes=Playlist&MediaTypes=Audio`;
+    url = `${base}&IncludeItemTypes=Playlist&MediaTypes=Audio`;
   } else if (state.lib === 'recent') {
     // Jellyfin's play history: what Aura's "Recently played" shelf shows.
     url = `/Users/${state.userId}/Items?Recursive=true&Limit=100&ImageTypeLimit=1&EnableImageTypes=Primary&IncludeItemTypes=Audio&Filters=IsPlayed&SortBy=DatePlayed&SortOrder=Descending&Fields=Album,Artists,AlbumId,UserData`;
@@ -926,6 +925,11 @@ async function loadLibrary() {
   }
 
   try {
+    if (!term && state.lib === 'playlists') {
+      const [favoriteRes, allRes] = await Promise.all([api(`${url}&Filters=IsFavorite`), api(url)]);
+      if (!favoriteRes.ok || !allRes.ok) { body.innerHTML = `<div class="muted small">${tr('Library unavailable.')}</div>`; return; }
+      return renderPlaylistGrid(favoritesFirst((await favoriteRes.json()).Items || [], (await allRes.json()).Items || []));
+    }
     const res = await api(url);
     if (!res.ok) { body.innerHTML = `<div class="muted small">${tr('Library unavailable.')}</div>`; return; }
     const items = (await res.json()).Items || [];
@@ -967,6 +971,16 @@ function playlistCard(p) {
       ${albumArtwork(p, 320)}
       <div class="t">${p.UserData?.IsFavorite ? msIcon('favorite_fill', 'fav') : ''}${escapeHtml(p.Name)}</div>
     </div>`;
+}
+
+// Favorites first, as on the TV, each group by name. Jellyfin 10.11 cannot
+// sort this itself: SortBy=IsFavoriteOrLiked (like IsFavorite=false) treats a
+// playlist that was un-marked apart from one never marked, so un-marked ones
+// would jump ahead of the rest. Both lists come by name with the same limit,
+// so merging them gives the right first `limit` playlists.
+function favoritesFirst(favorites, all, limit = 200) {
+  const marked = new Set(favorites.map(p => p.Id));
+  return [...favorites, ...all.filter(p => !marked.has(p.Id))].slice(0, limit);
 }
 
 function renderPlaylistGrid(items) {
