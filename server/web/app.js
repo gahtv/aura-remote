@@ -69,9 +69,16 @@ const state = {
   sheetTracks: [],
   // Playlists that exist only in Aura on the linked TV: { id, name, covers }.
   smart: [],
-  // Whether the target was the linked TV when the Playlists grid was last loaded;
-  // null until it has been loaded once.
+  // Whether the target was the linked TV when the Playlists grid was last loaded
+  // (with no target yet, the linked TV is the only one); null until loaded once.
   smartLinked: null,
+  // Whether the TV gave that load an answer. Without one (TV asleep, its index not
+  // ready, no target found yet) the grid asks again once the TV answers the mirror.
+  smartAnswered: false,
+  // The smart playlists request on the wire, so a retry never doubles it.
+  smartAsk: null,
+  // The server playlists the grid shows, to redraw it when the smart ones arrive.
+  playlistItems: null,
   // Bumped by every loadLibrary(): an older call that finishes late is dropped.
   libraryRequest: 0,
   timer: null,
@@ -459,13 +466,19 @@ function clearTargetView() {
 // whenever the target stops or starts being that TV. Picking another TV is one
 // way; the same TV can also be recognized as linked only later, once Jellyfin
 // reports this browser's address or the mirror link the TV's name. A pairing
-// that has just succeeded makes the TV answer where it refused before.
-function refreshSmartPlaylists({ paired = false } = {}) {
+// that has just succeeded makes the TV answer where it refused before, and a TV
+// that did not answer the last load (asleep, not found yet) is asked again as
+// soon as it answers the mirror link.
+function refreshSmartPlaylists({ paired = false, reachable = false } = {}) {
   const linked = linkReachesTarget();
   if (!linked) state.smart = [];
+  if (state.lib !== 'playlists' || $('search').value.trim()) return;
   const changed = state.smartLinked !== null && linked !== state.smartLinked;
-  if (!changed && !(paired && linked)) return;
-  if (state.lib === 'playlists' && !$('search').value.trim()) loadLibrary();
+  if (changed || (paired && linked)) { loadLibrary(); return; }
+  if (reachable && linked && state.smartLinked && !state.smartAnswered && !state.smartAsk && state.playlistItems) {
+    const request = state.libraryRequest;
+    fillSmartPlaylists(() => request === state.libraryRequest);
+  }
 }
 
 function renderTargetLabel() {
@@ -929,7 +942,11 @@ async function loadLibrary() {
   const body = $('libraryBody');
   const term = $('search').value.trim();
   body.innerHTML = `<div class="muted small" style="padding:8px 4px">${tr('Loading…')}</div>`;
-  if (state.lib === 'playlists' && !term) state.smartLinked = linkReachesTarget();
+  if (state.lib === 'playlists' && !term) {
+    state.smartLinked = linkReachesTarget();
+    state.smartAnswered = false;
+    state.playlistItems = null;
+  }
 
   const base = `/Users/${state.userId}/Items?Recursive=true&Limit=200&ImageTypeLimit=1&EnableImageTypes=Primary&SortBy=SortName`;
   let url;
@@ -958,14 +975,10 @@ async function loadLibrary() {
     if (state.lib === 'artists') return renderArtistList(items);
     if (state.lib === 'playlists') {
       state.smart = [];
+      state.playlistItems = items;
       renderPlaylistGrid(items);
       // The TV may be off: the server's playlists do not wait for it.
-      const smart = await loadSmartPlaylists();
-      // The target may have changed while the TV answered (up to 10 s).
-      if (!current() || !linkReachesTarget()) return;
-      state.smart = smart;
-      if (smart.length && state.lib === 'playlists' && !$('search').value.trim()) renderPlaylistGrid(items);
-      return;
+      return await fillSmartPlaylists(current);
     }
     if (state.lib === 'tracks') return renderTrackList(items);
     if (state.lib === 'recent') return renderTrackList(items, tr('Nothing played yet.'));
@@ -1004,15 +1017,30 @@ function playlistCard(p) {
     </div>`;
 }
 
-// The linked TV's smart playlists, or none when it is not the target or does not answer.
+// The linked TV's smart playlists, or none when it is not the target or does not
+// answer. A refusal (not paired, another account's TV) is an answer; an error
+// from a TV that is asleep or still indexing is not.
 async function loadSmartPlaylists() {
-  if (!linkReachesTarget()) return [];
+  if (!linkReachesTarget()) return { playlists: [], answered: false };
   try {
     const res = await bridgeFetch(`/api/aura/smart-playlists`);
-    return res.ok ? (await res.json()).playlists || [] : [];
+    if (res.ok) return { playlists: (await res.json()).playlists || [], answered: true };
+    return { playlists: [], answered: res.status === 401 || res.status === 403 };
   } catch {
-    return [];
+    return { playlists: [], answered: false };
   }
+}
+
+// Adds the linked TV's smart playlists to the Playlists grid already shown.
+async function fillSmartPlaylists(current) {
+  const ask = state.smartAsk = loadSmartPlaylists();
+  let result;
+  try { result = await ask; } finally { if (state.smartAsk === ask) state.smartAsk = null; }
+  // The target may have changed while the TV answered (up to 10 s).
+  if (!current() || !linkReachesTarget()) return;
+  state.smartAnswered = result.answered;
+  state.smart = result.playlists;
+  if (state.smart.length && state.lib === 'playlists' && !$('search').value.trim()) renderPlaylistGrid(state.playlistItems || []);
 }
 
 // A cover as imageUrl() wants it.
@@ -1346,7 +1374,7 @@ async function pollMirror() {
     state.deviceName = snapshot.deviceName || state.deviceName;
     state.link.deviceName = snapshot.deviceName || state.link.deviceName;
     if (!state.link.loaded) loadLink();
-    refreshSmartPlaylists();
+    refreshSmartPlaylists({ reachable: true });
     // The link always answers for its own TV; another selected TV keeps the
     // queue Jellyfin reports for it and is never mirrored from this snapshot.
     if (!linkReachesTarget()) return;

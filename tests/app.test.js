@@ -801,6 +801,48 @@ test('a library load overtaken by a newer one, or by a target switch, is dropped
   assert.doesNotMatch(app.run(`$('libraryBody').innerHTML`), /smart:fav/);
 });
 
+test('a grid loaded before the TV answered asks again once the TV answers the mirror link', async () => {
+  let up = false;
+  const app = loadApp(call => {
+    if (call.url.includes('smart-playlists') && !up) return { ok: false, status: 503, json: async () => ({}), text: async () => '' };
+    return null;
+  }, { lib: 'playlists' });
+  app.respondWith('/api/aura/smart-playlists', { playlists: [{ id: 'smart:fav', name: 'Fav', covers: [] }] });
+  const shown = () => [...app.run(`$('libraryBody').innerHTML`).matchAll(/data-playlist="([^"]+)"/g)].map(m => m[1]);
+  const asked = () => app.calls.filter(c => c.url.includes('smart-playlists')).length;
+  const settle = () => new Promise(done => setImmediate(done));
+  // No target found yet: the linked TV is the only one, but it is still waking up.
+  app.run(`state.target = null`);
+  await app.run(`loadLibrary()`);
+  assert.deepEqual(shown(), ['x1', 'x2']);
+  assert.equal(app.run(`state.smartAnswered`), false);
+
+  // Picking the linked TV changes nothing by itself, and Jellyfin polls do not ask the TV.
+  app.run(`state.target = state.sessions[0]; refreshSmartPlaylists()`);
+  await settle();
+  assert.equal(asked(), 1);
+
+  up = true;
+  await app.run(`pollMirror()`);
+  await settle();
+  assert.deepEqual(shown(), ['smart:fav', 'x1', 'x2']);
+  assert.equal(asked(), 2);
+  // Answered: later polls leave the grid alone.
+  await app.run(`pollMirror()`);
+  await settle();
+  assert.equal(asked(), 2);
+});
+
+test('a TV that refuses its smart playlists is not asked again on every poll', async () => {
+  const app = loadApp(call => (call.url.includes('smart-playlists')
+    ? { ok: false, status: 403, json: async () => ({}), text: async () => '' } : null), { lib: 'playlists' });
+  app.select('aura:s1');
+  await app.run(`loadLibrary()`);
+  await app.run(`pollMirror()`);
+  await new Promise(done => setImmediate(done));
+  assert.equal(app.calls.filter(c => c.url.includes('smart-playlists')).length, 1);
+});
+
 test('smart covers without an image are skipped, and ids that are not strings are not smart', () => {
   const app = loadApp();
   const cover = n => ({ itemId: `c${n}`, tag: `t${n}` });
