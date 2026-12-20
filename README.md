@@ -44,8 +44,9 @@ phone reads its live state, browses the library, and sends it commands.
   previous, shuffle, and repeat. Commands are semantic intents, not synthetic key presses.
 - **Live queue** — view the TV's active queue and current track index; tap any row to jump
   straight to it, or **Clear** to stop playback and empty it.
-- **Optional auto-launch** — start Aura from the phone when it isn't running on the TV (uses
-  ADB when `ADB_SERIAL` is configured; everything else works without ADB).
+- **Optional auto-launch** — start Aura from the phone when it isn't running on the TV, or
+  bring it to the front when it is idle behind another app (uses ADB when `ADB_SERIAL` is
+  configured; everything else works without ADB).
 
 | Now Playing (mobile) | Live queue (mobile) |
 |:---:|:---:|
@@ -170,7 +171,7 @@ Nothing is hardcoded, and each feature reports itself as unconfigured until set
 | `ALLOWED_SERVERS` | Yes | Comma-separated Jellyfin origins the bridge will authenticate against. |
 | `DEFAULT_JELLYFIN_URL` | No | Prefilled in the sign-in form. |
 | `AURA_LINK` | For Connect features | `<tv-ip>:8099` — Aura's LAN mirror link. |
-| `ADB_SERIAL` | No | `<tv-ip>:5555` — only for launching Aura when it is not running. |
+| `ADB_SERIAL` | No | `<tv-ip>:5555` — only for launching Aura, or bringing it to the front from the idle card. |
 | `STATIC_TARGETS` | No | Comma-separated Cast hosts to probe directly when mDNS multicast is filtered (bridged Docker). |
 | `BRIDGE_PORT` | No | Host port for the UI and API (default `8100`). |
 | `AURA_TOKEN_FILE` | No | Path to store the Aura pairing token (default `/data/aura_token`). |
