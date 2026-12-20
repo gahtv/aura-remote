@@ -1,0 +1,6 @@
+# Files that define what passes CI/review, plus bridge auth and target routing.
+/.github/              @gahtv
+/scripts/check.sh      @gahtv
+/REVIEW.md             @gahtv
+/server/app.py         @gahtv
+/server/web/routing.js @gahtv
