@@ -86,7 +86,7 @@ function loadApp(intercept = () => null, saved = {}, options = {}) {
   }
   const run = code => vm.runInContext(code, sandbox);
   run(`
-    state.server = 'http://jf'; state.token = 't'; state.userId = 'u';
+    state.server = 'http://jf'; state.token = 't'; state.userId = 'u'; state.bridgeReady = true;
     state.link = { address: '192.168.1.50:8099', deviceName: 'Living Room TV' };
     state.sessions = [
       { kind: 'aura', key: 'aura:s1', label: 'Living Room TV', sessionId: 's1',
@@ -860,6 +860,106 @@ test('signing out forgets the smart playlists and drops a library load still on 
   assert.equal(app.run(`state.smartAnswered`), false);
   assert.equal(app.run(`state.playlistItems`), null);
   assert.equal(app.run(`state.detailRequest`), null);
+});
+
+test('signing out closes the open sheets and forgets the tracks they listed', async () => {
+  const app = loadApp();
+  app.run(`openSheet('detailSheet'); openSheet('deviceSheet'); state.sheetTracks = ['a', 'b']`);
+  await app.run(`logout()`);
+  assert.equal(app.run(`$('detailSheet').classList.contains('hidden')`), true);
+  assert.equal(app.run(`$('deviceSheet').classList.contains('hidden')`), true);
+  assert.equal(app.run(`state.sheetTracks.length`), 0);
+});
+
+test('no bridge request leaves before the new account\'s bridge sign-in has set its cookie', async () => {
+  const login = deferred();
+  const app = loadApp(({ url }) => (url.endsWith('/api/session/login') ? login.promise : null), { lib: 'playlists' });
+  app.select('aura:s1');
+  // A sign-in after a sign-out whose bridge logout failed: the old cookie is still there.
+  app.run(`state.bridgeReady = false; ensureBridgeSession()`);
+  const smart = app.run(`loadSmartPlaylists()`);
+  await new Promise(done => setImmediate(done));
+  assert.deepEqual(app.calls.map(c => new URL(c.url).pathname), ['/api/session/login']);
+  login.resolve({ ok: true, status: 200 });
+  assert.equal((await smart).answered, true);
+  assert.deepEqual(app.calls.map(c => new URL(c.url).pathname), ['/api/session/login', '/api/aura/smart-playlists']);
+
+  // A sign-in the bridge refuses sends nothing on the old cookie either.
+  const refused = loadApp(({ url }) => (url.endsWith('/api/session/login')
+    ? { ok: false, status: 403, text: async () => 'server not allowed' } : null));
+  refused.select('aura:s1');
+  refused.run(`state.bridgeReady = false`);
+  assert.deepEqual(JSON.parse(JSON.stringify(await refused.run(`loadSmartPlaylists()`))), { playlists: [], answered: false });
+  assert.deepEqual(refused.calls.map(c => new URL(c.url).pathname), ['/api/session/login']);
+
+  // A sign-out while the sign-in is on the wire drops the request.
+  const late = deferred();
+  const gone = loadApp(({ url }) => (url.endsWith('/api/session/login') ? late.promise : null));
+  gone.run(`state.bridgeReady = false`);
+  const pending = gone.run(`bridgeFetch('/api/aura/state')`);
+  await new Promise(done => setImmediate(done));
+  const out = gone.run(`logout()`);
+  late.resolve({ ok: true, status: 200 });
+  await assert.rejects(pending, /signed out/);
+  await out;
+  assert.ok(!gone.calls.some(c => c.url.includes('/api/aura/')));
+});
+
+test('a TV that stops accepting the pairing drops its smart playlists, and pairing it elsewhere brings them back', async () => {
+  let paired = true;
+  const refuse = { ok: false, status: 401, json: async () => ({}), text: async () => '' };
+  const app = loadApp(call => (!paired && call.url.includes('/api/aura/') ? refuse : null), { lib: 'playlists' });
+  app.respondWith('/api/aura/smart-playlists', { playlists: [{ id: 'smart:fav', name: 'Fav', covers: [] }] });
+  const shown = () => [...app.run(`$('libraryBody').innerHTML`).matchAll(/data-playlist="([^"]+)"/g)].map(m => m[1]);
+  const settle = () => new Promise(done => setImmediate(done));
+  app.select('aura:s1');
+  await app.run(`loadLibrary()`);
+  assert.deepEqual(shown(), ['smart:fav', 'x1', 'x2']);
+
+  paired = false;
+  await app.run(`pollMirror()`);
+  assert.equal(app.run(`state.unpaired`), true);
+  assert.equal(app.run(`state.smart.length`), 0);
+  assert.equal(app.run(`state.smartAnswered`), false);
+  assert.deepEqual(shown(), ['x1', 'x2']);
+
+  // Paired again from another tab or device: the next mirror answer says so.
+  paired = true;
+  await app.run(`pollMirror()`);
+  await settle();
+  assert.equal(app.run(`state.unpaired`), false);
+  assert.deepEqual(shown(), ['smart:fav', 'x1', 'x2']);
+});
+
+test('a remembered target still being looked for is not given the linked TV\'s smart playlists', async () => {
+  const app = loadApp(() => null, { lib: 'playlists', targetKey: 'cast:Kitchen' });
+  app.respondWith('/api/aura/smart-playlists', { playlists: [{ id: 'smart:fav', name: 'Fav', covers: [] }] });
+  app.respondWith('/api/targets', { targets: [{ name: 'Kitchen', model: 'Nest Audio' }] });
+  app.respondWith('/Sessions', []);
+  app.run(`state.target = null`);
+  await app.run(`loadLibrary()`);
+  await app.run(`pollMirror()`);
+  await new Promise(done => setImmediate(done));
+  assert.ok(!app.calls.some(c => c.url.includes('smart-playlists')));
+  assert.equal(app.run(`state.aura`), null);
+
+  await app.run(`refreshTargets()`);
+  await new Promise(done => setImmediate(done));
+  assert.equal(app.run(`state.target.key`), 'cast:Kitchen');
+  assert.ok(!app.calls.some(c => c.url.includes('smart-playlists')));
+
+  // Not found at all: the linked TV is the only one left to talk to.
+  const lost = loadApp(() => null, { lib: 'playlists', targetKey: 'cast:Kitchen' });
+  lost.respondWith('/api/aura/smart-playlists', { playlists: [{ id: 'smart:fav', name: 'Fav', covers: [] }] });
+  lost.respondWith('/api/targets', { targets: [] });
+  lost.respondWith('/Sessions', []);
+  lost.run(`state.target = null`);
+  await lost.run(`loadLibrary()`);
+  assert.ok(!lost.calls.some(c => c.url.includes('smart-playlists')));
+  await lost.run(`refreshTargets()`);
+  await new Promise(done => setImmediate(done));
+  assert.equal(lost.run(`state.target`), null);
+  assert.match(lost.run(`$('libraryBody').innerHTML`), /data-playlist="smart:fav"/);
 });
 
 test('smart covers without an image are skipped, and ids that are not strings are not smart', () => {

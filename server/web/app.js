@@ -53,6 +53,9 @@ const state = {
   // The one TV the bridge's mirror link reaches: AURA_LINK and its /state name.
   link: { address: '', deviceName: '', ownEndpoint: '' },
   unpaired: false,
+  // Whether the picker has looked for targets once: until then a remembered
+  // target that is not the linked TV may simply not be found yet.
+  targetsLoaded: false,
   pairing: false,
   pairError: '',
   queue: [],
@@ -128,6 +131,12 @@ async function loginBridgeSession() {
 async function bridgeFetch(path, opts = {}) {
   if (!state.token) throw new Error('signed out');
   const epoch = authEpoch;
+  // Until this account's sign-in has set the cookie, the browser may still hold
+  // the previous account's (its bridge sign-out failed): a request sent now would
+  // be answered for that account. Wait for the sign-in, and send nothing without it.
+  if (!state.bridgeReady || bridgeLogin) await ensureBridgeSession();
+  if (epoch !== authEpoch || !state.token) throw new Error('signed out');
+  if (!state.bridgeReady) throw new Error(state.bridgeError || 'no bridge session');
   let res = await fetch(state.bridge + path, opts);
   if (res.status === 401 && epoch === authEpoch) {
     if (await ensureBridgeSession(true) && epoch === authEpoch) {
@@ -209,6 +218,8 @@ function completeLogin(server, data) {
   state.token = data.AccessToken;
   state.userId = data.User.Id;
   state.userName = data.User.Name;
+  // A new sign-in needs its own bridge session, whatever cookie is left.
+  state.bridgeReady = false;
   store.del('bridgeLogoutPending');
   store.set('lastServer', server);
   store.set('auth', { server, token: state.token, userId: state.userId, userName: state.userName });
@@ -326,6 +337,11 @@ async function logout() {
   state.smartAnswered = false;
   state.smartAsk = null;
   state.playlistItems = null;
+  // The sheets sit outside #main: an open one would stay over Sign in, and the
+  // next account would play the tracks it listed.
+  closeSheet('detailSheet');
+  closeSheet('deviceSheet');
+  state.sheetTracks = [];
   store.set('bridgeLogoutPending', true);
   clearInterval(state.timer);
   clearInterval(state.mirrorTimer);
@@ -388,9 +404,11 @@ function targetIsLinked() {
 }
 
 // The D-pad, TV navigation, mirror and its queue exist only on the mirror link.
-// With nothing selected yet there is only the linked TV to talk to.
+// With nothing selected there is only the linked TV to talk to, unless the
+// remembered target is still being looked for: it may be another TV.
 function linkReachesTarget() {
-  return !state.target || targetIsLinked();
+  if (state.target) return targetIsLinked();
+  return !store.get('targetKey') || state.targetsLoaded;
 }
 
 function looksLikeEmulator(session) {
@@ -447,6 +465,7 @@ async function refreshTargets() {
     || state.castTargets.find(t => TV_HINT.test(t.label))
     || state.castTargets[0]
     || null;
+  state.targetsLoaded = true;
 
   if (state.target?.key !== previousKey) {
     clearTargetView();
@@ -1051,6 +1070,17 @@ async function fillSmartPlaylists(current) {
   if (state.smart.length && state.lib === 'playlists' && !$('search').value.trim()) renderPlaylistGrid(state.playlistItems || []);
 }
 
+// The TV no longer accepts the bridge's pairing: what it listed goes, and its
+// next answer is a new one.
+function forgetSmartPlaylists() {
+  const shown = state.smart.length > 0;
+  state.smart = [];
+  state.smartAnswered = false;
+  if (shown && state.lib === 'playlists' && !$('search').value.trim() && state.playlistItems) {
+    renderPlaylistGrid(state.playlistItems);
+  }
+}
+
 // A cover as imageUrl() wants it.
 const coverItem = c => ({ Id: c.itemId, ImageTags: { Primary: c.tag } });
 
@@ -1375,19 +1405,26 @@ async function pollMirror() {
   if (document.hidden || !state.token) return;
   try {
     const res = await bridgeFetch(`/api/aura/state`);
-    if (res.status === 401) { state.unpaired = true; renderPair(); return; }
+    if (res.status === 401) {
+      state.unpaired = true;
+      forgetSmartPlaylists();
+      renderPair();
+      return;
+    }
     if (!res.ok) throw new Error('Aura mirror link unreachable');
     const snapshot = await res.json();
+    // Paired meanwhile, maybe from another tab or device: the smart playlists
+    // the TV refused before are there now.
+    const paired = state.unpaired;
     if (state.unpaired) { state.unpaired = false; renderPair(); }
     state.deviceName = snapshot.deviceName || state.deviceName;
     state.link.deviceName = snapshot.deviceName || state.link.deviceName;
     if (!state.link.loaded) loadLink();
-    refreshSmartPlaylists({ reachable: true });
+    refreshSmartPlaylists({ reachable: true, paired });
     // The link always answers for its own TV; another selected TV keeps the
     // queue Jellyfin reports for it and is never mirrored from this snapshot.
-    if (!linkReachesTarget()) return;
     // Until the picker has found the remembered TV, the snapshot may be another TV's.
-    if (!state.target && store.get('targetKey')) return;
+    if (!linkReachesTarget()) return;
     state.aura = snapshot;
     state.queue = snapshot.queue || [];
     state.queueIndex = snapshot.queueIndex || 0;

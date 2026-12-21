@@ -215,6 +215,13 @@ marked deprecated in `/docs`.
   changes do not pull the user away.
 - **Stale-request guards** — async detail sheet loads (`detailRequest`), login/Quick Connect
   attempts, and sign-out epochs (`authEpoch`) ignore late responses from superseded requests.
+  No bridge request leaves before the signed-in account's bridge login has set its cookie, so a
+  cookie left by an earlier account whose sign-out did not reach the bridge is never used.
+  Sign-out also closes the detail and device sheets.
+- **Smart playlists and targets** — they are asked for only while the linked TV is the target;
+  a remembered target that the picker has not found yet is not assumed to be the linked TV. A
+  mirror `401` (the TV no longer accepts the pairing) drops them, and the first answer after it
+  (paired again, maybe from another device) loads them again.
 - **Queue cap** — playing from a track row or jumping in a long Jellyfin queue sends at most
   200 tracks per request, sliced around the tapped track so playback starts immediately.
 
