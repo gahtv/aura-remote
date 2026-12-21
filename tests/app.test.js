@@ -81,7 +81,7 @@ function loadApp(intercept = () => null, saved = {}, options = {}) {
   sandbox.globalThis = sandbox;
   sandbox.window = sandbox;
   vm.createContext(sandbox);
-  for (const file of ['routing.js', 'lyrics.js', 'app.js']) {
+  for (const file of ['i18n.js', 'routing.js', 'lyrics.js', 'app.js']) {
     vm.runInContext(fs.readFileSync(path.join(web, file), 'utf8'), sandbox, { filename: file });
   }
   const run = code => vm.runInContext(code, sandbox);
@@ -632,6 +632,37 @@ test('a playlist keeps its own order, also when the TV opens it, and skips video
   app.select('aura:s1');
   await app.run(`shuffleSheet()`);
   assert.deepEqual(sentTo(app).ids.sort(), ['a', 'b', 'b']);
+});
+
+test('Clear stops the picked TV, whose queue empties with it', async () => {
+  const app = loadApp();
+  app.select('aura:s1');
+  app.run(`state.queue = [{ id: 'a', title: 'A' }]; renderQueue(true)`);
+  assert.ok(!app.run(`$('btnClearQueue').classList.contains('hidden')`));
+  await app.run(`clearQueue()`);
+  assert.deepEqual(app.jellyfinCalls().map(c => [c.method, new URL(c.url).pathname]), [['POST', '/Sessions/s1/Playing/Stop']]);
+  app.run(`state.queue = []; renderQueue()`);
+  assert.ok(app.run(`$('btnClearQueue').classList.contains('hidden')`));
+});
+
+test('Clear shows its toast when the request fails or is refused', async () => {
+  for (const failure of [() => { throw new Error('offline'); }, () => ({ ok: false, status: 401 })]) {
+    const app = loadApp(({ url }) => (url.includes('/Playing/Stop') ? failure() : null));
+    app.select('aura:s1');
+    await app.run(`clearQueue()`);
+    assert.equal(app.run(`$('toast').textContent`), "Couldn't clear the queue");
+  }
+});
+
+test('Clear stays hidden until the picked target is an Aura TV', () => {
+  const app = loadApp();
+  app.run(`state.target = null; state.queue = [{ id: 'a', title: 'A' }]; renderQueue(true)`);
+  assert.ok(app.run(`$('btnClearQueue').classList.contains('hidden')`));
+  app.select('aura:s1');
+  app.run(`renderQueue()`);
+  assert.ok(!app.run(`$('btnClearQueue').classList.contains('hidden')`));
+  app.run(`state.target = { kind: 'cast', key: 'cast:x' }; renderQueue()`);
+  assert.ok(app.run(`$('btnClearQueue').classList.contains('hidden')`));
 });
 
 test('lyrics with word cues highlight the sung part of the current line', async () => {

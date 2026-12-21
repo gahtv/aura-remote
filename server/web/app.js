@@ -210,13 +210,13 @@ async function startQuickConnect() {
   cancelQuickConnect();
   const server = loginServer();
   $('loginError').textContent = '';
-  if (!server) { $('loginError').textContent = 'Jellyfin server is required.'; return; }
+  if (!server) { $('loginError').textContent = tr('Jellyfin server is required.'); return; }
   const attempt = { controller: new AbortController() };
   quickConnect = attempt;
   $('quickConnectBtn').disabled = true;
   $('loginBtn').disabled = true;
   $('quickConnectPanel').classList.remove('hidden');
-  const expired = 'Quick Connect code expired. Please try again.';
+  const expired = tr('Quick Connect code expired. Please try again.');
   const fail = message => {
     if (quickConnect !== attempt) return;
     cancelQuickConnect();
@@ -231,12 +231,12 @@ async function startQuickConnect() {
       signal: attempt.controller.signal,
     });
     if (!res.ok) throw new Error(path.startsWith('/QuickConnect/Connect') && [401, 404].includes(res.status)
-      ? expired : `Server said ${res.status}.`);
+      ? expired : tr('Server said {status}.', { status: res.status }));
     return res.json();
   };
   try {
     if (!await request('/QuickConnect/Enabled')) {
-      fail('Quick Connect is off on this server');
+      fail(tr('Quick Connect is off on this server'));
       return;
     }
     if (quickConnect !== attempt) return;
@@ -268,7 +268,7 @@ async function login() {
   const pw = $('pass').value;
   const err = $('loginError');
   err.textContent = '';
-  if (!server || !username || !pw) { err.textContent = 'All three fields are required.'; return; }
+  if (!server || !username || !pw) { err.textContent = tr('All three fields are required.'); return; }
 
   const attempt = {};
   passwordAttempt = attempt;
@@ -280,14 +280,14 @@ async function login() {
       headers: { Authorization: authHeader(''), 'Content-Type': 'application/json' },
       body: JSON.stringify({ Username: username, Pw: pw }),
     });
-    if (!res.ok) throw new Error(res.status === 401 ? 'Wrong username or password.' : `Server said ${res.status}.`);
+    if (!res.ok) throw new Error(res.status === 401 ? tr('Wrong username or password.') : tr('Server said {status}.', { status: res.status }));
     const data = await res.json();
 
     if (passwordAttempt === attempt) completeLogin(server, data);
   } catch (e) {
     if (passwordAttempt !== attempt) return;
     err.textContent = (e.name === 'TypeError' || /fetch/i.test(e.message))
-      ? `Can't reach ${server}. Check the address and that you're on the same network.`
+      ? tr("Can't reach {server}. Check the address and that you're on the same network.", { server })
       : e.message;
   } finally {
     if (passwordAttempt === attempt) {
@@ -459,7 +459,7 @@ function clearTargetView() {
 function renderTargetLabel() {
   const el = $('targetState');
   const t = state.target;
-  if (!t) { el.textContent = 'no target'; el.classList.remove('live'); return; }
+  if (!t) { el.textContent = tr('no target'); el.classList.remove('live'); return; }
   // The bar is narrow: the name counts, and Aura is what this remote is for.
   el.textContent = `${t.kind === 'aura' ? '' : 'Cast · '}${t.label}${t.emulator ? ' (emu)' : ''}`;
   el.classList.toggle('live', t.kind === 'aura');
@@ -474,7 +474,7 @@ function selectTarget(key) {
   store.set('targetKey', key);
   renderTargetLabel();
   closeSheet('deviceSheet');
-  toast(`Using ${found.label}`);
+  toast(tr('Using {device}', { device: found.label }));
   renderQueue(true);
   tick();
   pollMirror();
@@ -533,7 +533,7 @@ async function refreshJellyfinQueue(session, key) {
       items.forEach(it => queueTitles.set(it.Id, {
         title: it.Name, artist: it.AlbumArtist || (it.Artists || [])[0] || '',
       }));
-      batch.forEach(id => { if (!queueTitles.has(id)) queueTitles.set(id, { title: 'Unknown track', artist: '' }); });
+      batch.forEach(id => { if (!queueTitles.has(id)) queueTitles.set(id, { title: tr('Unknown track'), artist: '' }); });
     } catch (e) {
       if (e.message === 'unauthorized') throw e;
       break;
@@ -561,14 +561,14 @@ function renderNowPlaying() {
 
     if (canLaunch) {
       $('launchMsg').textContent = state.launching
-        ? 'Starting Aura on the TV…'
+        ? tr('Starting Aura on the TV…')
         : state.launchError
-          ? `Could not start Aura — ${state.launchError}`
-          : "Aura isn't running on the TV.";
-      $('btnLaunch').textContent = state.launching ? 'Starting…' : 'Start Aura';
+          ? tr('Could not start Aura — {error}', { error: state.launchError })
+          : tr("Aura isn't running on the TV.");
+      $('btnLaunch').textContent = state.launching ? tr('Starting…') : tr('Start Aura');
       $('btnLaunch').disabled = state.launching;
     } else {
-      idle.textContent = 'Aura is idle. Pick something in Library.';
+      idle.textContent = tr('Aura is idle. Pick something in Library.');
     }
     return;
   }
@@ -776,10 +776,10 @@ async function launchAura(manual = false) {
     const res = await bridgeFetch(`/api/launch`, { method: 'POST' });
     if (epoch !== authEpoch) return;
     if (!res.ok) throw new Error((await res.text()).slice(0, 140));
-    toast('Aura starting…', 2500);
+    toast(tr('Aura starting…'), 2500);
     setTimeout(() => { if (epoch === authEpoch) tick(); }, 3000);
   } catch (e) {
-    if (epoch === authEpoch) state.launchError = e.message || 'launch failed';
+    if (epoch === authEpoch) state.launchError = e.message || tr('launch failed');
   } finally {
     if (epoch === authEpoch) {
       state.launching = false;
@@ -822,11 +822,22 @@ async function skipTo(index) {
   if (ids.length > MAX_PLAY_IDS) {
     ids = ids.slice(index, index + MAX_PLAY_IDS);
     start = 0;
-    toast(`Queue trimmed to the next ${ids.length} tracks`, 2500);
+    toast(tr('Queue trimmed to the next {n} tracks', { n: ids.length }), 2500);
   }
   if (!ids.length) return;
   await api(`/Sessions/${t.sessionId}/Playing?playCommand=PlayNow&itemIds=${ids.join(',')}&startIndex=${start}`, { method: 'POST' });
   setTimeout(tick, 600);
+}
+
+// Aura answers Jellyfin's Stop by ending playback and emptying its queue.
+async function clearQueue() {
+  const t = state.target;
+  if (t?.kind !== 'aura' || !confirm(tr('Stop playback and clear the queue?'))) return;
+  // api() throws on network errors and 401: those get the same toast.
+  const res = await api(`/Sessions/${t.sessionId}/Playing/Stop`, { method: 'POST' }).catch(() => null);
+  toast(res?.ok ? tr('Queue cleared') : tr("Couldn't clear the queue"));
+  setTimeout(tick, 600);
+  setTimeout(pollMirror, 600);
 }
 
 /* ---------------- transport ---------------- */
@@ -860,7 +871,7 @@ async function toggleRepeat() {
     });
   }
   state.repeat = next;
-  toast(next === 'RepeatNone' ? 'Repeat off' : next === 'RepeatAll' ? 'Repeat all' : 'Repeat one');
+  toast(next === 'RepeatNone' ? tr('Repeat off') : next === 'RepeatAll' ? tr('Repeat all') : tr('Repeat one'));
   setTimeout(tick, 300);
 }
 
@@ -873,7 +884,7 @@ async function toggleShuffle() {
       method: 'POST', body: { Name: 'SetShuffleQueue', Arguments: { Shuffle: String(state.shuffle) } },
     });
   }
-  toast(state.shuffle ? 'Shuffle on' : 'Shuffle off');
+  toast(state.shuffle ? tr('Shuffle on') : tr('Shuffle off'));
   setTimeout(tick, 300);
 }
 
@@ -900,14 +911,14 @@ async function doSeek(pct) {
 // part around it that fits: later batches could overtake the first on the TV.
 async function playItems(ids, start = 0) {
   const t = state.target;
-  if (!t || !ids.length) { toast('No target available'); return; }
+  if (!t || !ids.length) { toast(tr('No target available')); return; }
 
   if (t.kind === 'aura') {
     const from = Math.max(0, Math.min(start, ids.length - MAX_PLAY_IDS));
     const sent = ids.slice(from, from + MAX_PLAY_IDS);
     await api(`/Sessions/${t.sessionId}/Playing?playCommand=PlayNow&itemIds=${sent.join(',')}&startIndex=${start - from}`, { method: 'POST' });
-    toast(sent.length < ids.length ? `Queued ${sent.length} of ${ids.length} tracks`
-      : ids.length > 1 ? `Queued ${ids.length} tracks` : 'Sent to Aura');
+    toast(sent.length < ids.length ? tr('Queued {n} of {total} tracks', { n: sent.length, total: ids.length })
+      : ids.length > 1 ? tr('Queued {n} tracks', { n: ids.length }) : tr('Sent to Aura'));
   } else {
     const params = new URLSearchParams({
       UserId: state.userId, DeviceId: state.deviceId, Container: 'mp4', AudioCodec: 'copy',
@@ -921,8 +932,8 @@ async function playItems(ids, start = 0) {
         content_type: 'audio/mp4',
       }),
     });
-    if (!res.ok) { toast(`Cast failed: ${(await res.text()).slice(0, 90)}`, 5000); return; }
-    toast(ids.length > 1 ? `Casting ${start + 1} of ${ids.length} (Cast has no queue)` : `Casting to ${t.label}`);
+    if (!res.ok) { toast(tr('Cast failed: {error}', { error: (await res.text()).slice(0, 90) }), 5000); return; }
+    toast(ids.length > 1 ? tr('Casting {i} of {n} (Cast has no queue)', { i: start + 1, n: ids.length }) : tr('Casting to {device}', { device: t.label }));
   }
   setTimeout(tick, 800);
 }
@@ -979,7 +990,7 @@ function refreshBadges() {
 async function loadLibrary() {
   const body = $('libraryBody');
   const term = $('search').value.trim();
-  body.innerHTML = '<div class="muted small" style="padding:8px 4px">Loading…</div>';
+  body.innerHTML = `<div class="muted small" style="padding:8px 4px">${tr('Loading…')}</div>`;
 
   const base = `/Users/${state.userId}/Items?Recursive=true&Limit=200&ImageTypeLimit=1&EnableImageTypes=Primary&SortBy=SortName`;
   let url;
@@ -1000,16 +1011,16 @@ async function loadLibrary() {
 
   try {
     const res = await api(url);
-    if (!res.ok) { body.innerHTML = '<div class="muted small">Library unavailable.</div>'; return; }
+    if (!res.ok) { body.innerHTML = `<div class="muted small">${tr('Library unavailable.')}</div>`; return; }
     const items = (await res.json()).Items || [];
     if (term) return renderSearch(items);
     if (state.lib === 'artists') return renderArtistList(items);
     if (state.lib === 'playlists') return renderPlaylistGrid(items);
     if (state.lib === 'tracks') return renderTrackList(items);
-    if (state.lib === 'recent') return renderTrackList(items, 'Nothing played yet.');
+    if (state.lib === 'recent') return renderTrackList(items, tr('Nothing played yet.'));
     return renderAlbumGrid(items);
   } catch {
-    body.innerHTML = '<div class="muted small">Library unavailable.</div>';
+    body.innerHTML = `<div class="muted small">${tr('Library unavailable.')}</div>`;
   }
 }
 
@@ -1023,7 +1034,7 @@ function albumArtwork(album, size) {
 }
 
 function renderAlbumGrid(items) {
-  if (!items.length) { $('libraryBody').innerHTML = '<div class="muted small">Nothing here.</div>'; return; }
+  if (!items.length) { $('libraryBody').innerHTML = `<div class="muted small">${tr('Nothing here.')}</div>`; return; }
   $('libraryBody').innerHTML = `<div class="albums">${items.map(a => `
     <div class="album" data-album="${a.Id}">
       ${albumArtwork(a, 320)}
@@ -1045,18 +1056,18 @@ function playlistCard(p) {
 function renderPlaylistGrid(items) {
   $('libraryBody').innerHTML = items.length
     ? `<div class="albums">${items.map(playlistCard).join('')}</div>`
-    : '<div class="muted small">No playlists.</div>';
+    : `<div class="muted small">${tr('No playlists.')}</div>`;
 }
 
 function renderArtistList(items) {
   $('libraryBody').innerHTML = items.map(a => `
     <div class="row" data-artist="${a.Id}">
       <img class="rowart" loading="lazy" src="${imageUrl(a, 160)}" alt="">
-      <div class="n"><div>${escapeHtml(a.Name)}</div><div class="muted small">Artist</div></div>
-    </div>`).join('') || '<div class="muted small">No artists.</div>';
+      <div class="n"><div>${escapeHtml(a.Name)}</div><div class="muted small">${tr('Artist')}</div></div>
+    </div>`).join('') || `<div class="muted small">${tr('No artists.')}</div>`;
 }
 
-function renderTrackList(items, empty = 'No tracks.') {
+function renderTrackList(items, empty = tr('No tracks.')) {
   $('libraryBody').innerHTML = items.map((t, i) => `
     <div class="row" data-track="${t.Id}">
       <div class="idx">${i + 1}</div>
@@ -1076,11 +1087,11 @@ function renderSearch(items) {
   const tracks = items.filter(i => i.Type === 'Audio');
   const parts = [];
   if (artists.length) {
-    parts.push(`<h2>Artists</h2>${artists.map(a => `
+    parts.push(`<h2>${tr('Artists')}</h2>${artists.map(a => `
       <div class="row" data-artist="${a.Id}"><div class="n"><div>${escapeHtml(a.Name)}</div></div></div>`).join('')}`);
   }
   if (albums.length) {
-    parts.push(`<h2>Albums</h2><div class="albums">${albums.map(a => `
+    parts.push(`<h2>${tr('Albums')}</h2><div class="albums">${albums.map(a => `
       <div class="album" data-album="${a.Id}">
         ${albumArtwork(a, 200)}
         <div class="t">${escapeHtml(a.Name)}</div>
@@ -1088,15 +1099,15 @@ function renderSearch(items) {
       </div>`).join('')}</div>`);
   }
   if (playlists.length) {
-    parts.push(`<h2>Playlists</h2><div class="albums">${playlists.map(playlistCard).join('')}</div>`);
+    parts.push(`<h2>${tr('Playlists')}</h2><div class="albums">${playlists.map(playlistCard).join('')}</div>`);
   }
   if (tracks.length) {
-    parts.push(`<h2>Tracks</h2>${tracks.map(t => `
+    parts.push(`<h2>${tr('Tracks')}</h2>${tracks.map(t => `
       <div class="row" data-track="${t.Id}">
         <div class="n"><div>${escapeHtml(t.Name)}</div><div class="muted small">${escapeHtml(t.Artists?.join(', ') || '')}</div></div>
       </div>`).join('')}`);
   }
-  $('libraryBody').innerHTML = parts.join('') || '<div class="muted small">No matches.</div>';
+  $('libraryBody').innerHTML = parts.join('') || `<div class="muted small">${tr('No matches.')}</div>`;
   refreshBadges();
 }
 
@@ -1197,7 +1208,7 @@ async function openAlbum(albumId, fromMirror = false) {
   const atmos = tracks.some(isAtmosTrack);
   $('sheetActions').innerHTML = `
     <button class="btn primary" data-sheet-play="all">
-      ${msIcon('play_arrow')}Play album</button>
+      ${msIcon('play_arrow')}${tr('Play album')}</button>
     ${atmos ? '<span class="atmos">ATMOS</span>' : ''}`;
 
   $('sheetList').innerHTML = tracks.map((t, i) => sheetRow(t, i, { number: t.IndexNumber ?? i + 1 })).join('');
@@ -1223,14 +1234,14 @@ async function showPlaylist(request, playlist) {
 function renderPlaylistSheet(playlist, tracks) {
   state.sheetTracks = tracks.map(t => t.Id);
   $('sheetTitle').textContent = playlist.Name || '';
-  $('sheetSub').textContent = tracks.length === 1 ? '1 track' : `${tracks.length} tracks`;
+  $('sheetSub').textContent = tracks.length === 1 ? tr('1 track') : tr('{n} tracks', { n: tracks.length });
   renderDetailArt(playlist);
   renderBio(playlist);
   $('sheetActions').innerHTML = tracks.length ? `
-    <button class="btn primary" data-sheet-play="all">${msIcon('play_arrow')}Play</button>
-    <button class="btn" data-sheet-play="shuffle">${msIcon('shuffle')}Shuffle</button>` : '';
+    <button class="btn primary" data-sheet-play="all">${msIcon('play_arrow')}${tr('Play')}</button>
+    <button class="btn" data-sheet-play="shuffle">${msIcon('shuffle')}${tr('Shuffle')}</button>` : '';
   $('sheetList').innerHTML = tracks.map((t, i) => sheetRow(t, i, { number: i + 1 })).join('')
-    || '<div class="muted small">No tracks.</div>';
+    || `<div class="muted small">${tr('No tracks.')}</div>`;
   openDetailSheet();
 }
 
@@ -1249,19 +1260,19 @@ async function openArtist(artistId, fromMirror = false) {
   state.sheetTracks = tracks.map(t => t.Id);
 
   $('sheetTitle').textContent = artist.Name || '';
-  $('sheetSub').textContent = `${albums.length} albums · ${tracks.length} top tracks`;
+  $('sheetSub').textContent = tr('{albums} albums · {tracks} top tracks', { albums: albums.length, tracks: tracks.length });
   renderDetailArt(artist, true);
   renderBio(artist);
   $('sheetActions').innerHTML = '';
 
   $('sheetList').innerHTML = `
-    <h2>Albums</h2>
+    <h2>${tr('Albums')}</h2>
     <div class="albums">${albums.map(a => `
       <div class="album" data-album="${a.Id}">
         ${albumArtwork(a, 200)}
         <div class="t">${escapeHtml(a.Name)}</div>
       </div>`).join('')}</div>
-    <h2>Top tracks</h2>
+    <h2>${tr('Top tracks')}</h2>
     ${tracks.map((t, i) => sheetRow(t, i, { sub: t.Album })).join('')}`;
 
   openDetailSheet();
@@ -1274,22 +1285,22 @@ function renderDeviceList() {
     <div class="row device ${current ? 'current' : ''}" data-device="${t.key}">
       ${msIcon(t.kind === 'aura' ? 'settings_remote' : 'cast', 'ic lead')}
       <div class="n">
-        <div>${escapeHtml(t.label)}${t.emulator ? ' <span class="tag">emulator</span>' : ''}</div>
+        <div>${escapeHtml(t.label)}${t.emulator ? ` <span class="tag">${tr('emulator')}</span>` : ''}</div>
         <div class="muted small">${t.kind === 'aura' ? 'Aura' : 'Cast'} · ${escapeHtml(t.sub || '')}</div>
       </div>
-      ${current ? '<span class="tag ok">selected</span>' : ''}
+      ${current ? `<span class="tag ok">${tr('selected')}</span>` : ''}
     </div>`;
 
   const aura = state.sessions.map(t => row(t, state.target?.key === t.key)).join('');
   const cast = state.castTargets.map(t => row(t, state.target?.key === t.key)).join('');
 
   $('deviceList').innerHTML = `
-    <h2>Aura (remote control)</h2>
-    ${aura || '<div class="muted small" style="padding:4px 6px">Aura is not running.</div>'}
-    <h2>Cast targets</h2>
-    ${cast || '<div class="muted small" style="padding:4px 6px">Bridge found no targets.</div>'}
+    <h2>${tr('Aura (remote control)')}</h2>
+    ${aura || `<div class="muted small" style="padding:4px 6px">${tr('Aura is not running.')}</div>`}
+    <h2>${tr('Cast targets')}</h2>
+    ${cast || `<div class="muted small" style="padding:4px 6px">${tr('Bridge found no targets.')}</div>`}
     <button class="btn" id="rescan" style="margin-top:14px;width:100%">
-      ${msIcon('refresh')}Rescan</button>`;
+      ${msIcon('refresh')}${tr('Rescan')}</button>`;
 }
 
 /* ---------------- remote: D-pad + mirror ---------------- */
@@ -1297,8 +1308,8 @@ function renderDeviceList() {
 async function sendKey(key) {
   if (!linkReachesTarget()) {
     $('dpadMsg').textContent = state.link.deviceName
-      ? `The D-pad only reaches ${state.link.deviceName}, the TV this bridge is paired with.`
-      : 'The D-pad only reaches the TV this bridge is paired with.';
+      ? tr('The D-pad only reaches {device}, the TV this bridge is paired with.', { device: state.link.deviceName })
+      : tr('The D-pad only reaches the TV this bridge is paired with.');
     return;
   }
   const res = await bridgeFetch(`/api/aura/input`, {
@@ -1306,7 +1317,7 @@ async function sendKey(key) {
     body: JSON.stringify({ key }),
   });
   if (!res.ok) {
-    $('dpadMsg').textContent = (await res.text()).slice(0, 140) || 'input failed';
+    $('dpadMsg').textContent = (await res.text()).slice(0, 140) || tr('input failed');
     return;
   }
   $('dpadMsg').textContent = '';
@@ -1349,11 +1360,11 @@ function renderPair() {
   if (!show) return;
 
   $('pairMsg').textContent = state.pairing
-    ? 'Waiting for you to allow this device on the TV…'
+    ? tr('Waiting for you to allow this device on the TV…')
     : state.pairError
-      ? `Pairing failed — ${state.pairError}`
-      : "This remote isn't paired with the TV yet.";
-  $('btnPair').textContent = state.pairing ? 'Waiting…' : 'Pair with TV';
+      ? tr('Pairing failed — {error}', { error: state.pairError })
+      : tr("This remote isn't paired with the TV yet.");
+  $('btnPair').textContent = state.pairing ? tr('Waiting…') : tr('Pair with TV');
   $('btnPair').disabled = state.pairing;
 }
 
@@ -1372,10 +1383,10 @@ async function pairWithTv() {
     if (!res.ok) throw new Error((await res.text()).slice(0, 120));
     const data = await res.json();
     state.unpaired = false;
-    toast(`Paired with ${data.device || 'the TV'}`);
+    toast(tr('Paired with {device}', { device: data.device || tr('the TV') }));
     pollMirror();
   } catch (e) {
-    state.pairError = e.message || 'no answer from the TV';
+    state.pairError = e.message || tr('no answer from the TV');
   } finally {
     state.pairing = false;
     renderPair();
@@ -1386,15 +1397,17 @@ function renderQueue(force = false) {
   const list = $('queueList');
   if (!list) return;
   const q = state.queue || [];
+  // Only Aura can clear its queue; the mirror poll may fill one before the target is known.
+  $('btnClearQueue').classList.toggle('hidden', !q.length || state.target?.kind !== 'aura');
 
   // Rebuilding the list on every poll resets its scroll position; only redraw
   // when the queue or the current index actually changed.
   const signature = q.map(t => t.id).join(',') + '#' + state.queueIndex;
   if (!force && signature === state.queueSig) return;
   state.queueSig = signature;
-  $('queueCount').textContent = q.length ? `${state.queueIndex + 1} of ${q.length}` : 'empty';
+  $('queueCount').textContent = q.length ? tr('{i} of {n}', { i: state.queueIndex + 1, n: q.length }) : tr('empty');
   if (!q.length) {
-    list.innerHTML = '<div class="muted small" style="padding:6px 4px">Aura has nothing queued.</div>';
+    list.innerHTML = `<div class="muted small" style="padding:6px 4px">${tr('Aura has nothing queued.')}</div>`;
     return;
   }
   list.innerHTML = q.map((t, i) => `
@@ -1476,7 +1489,7 @@ async function setLyricsVisible(on) {
   state.lyricsTimer = setInterval(renderLyrics, 250);
 
   const itemId = state.np?.item?.Id;
-  if (!itemId) { $('lyricsLines').innerHTML = '<div class="muted small">Nothing playing.</div>'; return; }
+  if (!itemId) { $('lyricsLines').innerHTML = `<div class="muted small">${tr('Nothing playing.')}</div>`; return; }
   if (state.lyricsFor === itemId && state.lyricsLines) { renderLyrics(); return; }
 
   try {
@@ -1516,7 +1529,7 @@ function renderLyrics() {
   };
   $('lyricsLines').innerHTML = lines.length
     ? lines.map(lineHtml).join('')
-    : '<div class="muted small">No lyrics for this track.</div>';
+    : `<div class="muted small">${tr('No lyrics for this track.')}</div>`;
 }
 
 // The state loop always runs — the queue and transport come from it even when
@@ -1580,10 +1593,11 @@ $('btnPrev').addEventListener('click', () => sendTransport('prev'));
 $('btnRepeat').addEventListener('click', toggleRepeat);
 $('btnLyrics').addEventListener('click', () => {
   setLyricsVisible(!state.lyricsOn);
-  toast(state.lyricsOn ? 'Lyrics on' : 'Lyrics off', 1200);
+  toast(state.lyricsOn ? tr('Lyrics on') : tr('Lyrics off'), 1200);
 });
 $('btnPair').addEventListener('click', pairWithTv);
 $('btnShuffle').addEventListener('click', toggleShuffle);
+$('btnClearQueue').addEventListener('click', clearQueue);
 $('btnLaunch').addEventListener('click', () => launchAura(true));
 
 $('autoChk').checked = state.autoLaunch;
@@ -1656,11 +1670,13 @@ function renderMirrorBtn() {
   const reachable = linkReachesTarget();
   btn.classList.toggle('unavailable', !reachable);
   btn.title = !reachable ? mirrorUnavailableMsg()
-    : state.mirrorOn ? 'Mirroring the TV — tap to stop' : 'Mirror the TV';
+    : state.mirrorOn ? tr('Mirroring the TV — tap to stop') : tr('Mirror the TV');
 }
 
 function mirrorUnavailableMsg() {
-  return `Mirroring only follows ${state.link.deviceName || 'the TV this bridge is paired with'}`;
+  return state.link.deviceName
+    ? tr('Mirroring only follows {device}', { device: state.link.deviceName })
+    : tr('Mirroring only follows the TV this bridge is paired with');
 }
 
 $('mirrorBtn').addEventListener('click', () => {
@@ -1670,17 +1686,17 @@ $('mirrorBtn').addEventListener('click', () => {
   if (state.mirrorOn && !linkReachesTarget()) {
     toast(mirrorUnavailableMsg(), 2500);
   } else if (state.mirrorOn) {
-    toast('Mirroring the TV');
+    toast(tr('Mirroring the TV'));
     pollMirror();
   } else {
     stopMirror();
-    toast('Mirroring off');
+    toast(tr('Mirroring off'));
   }
 });
 renderMirrorBtn();
 
 $('signOutBtn').addEventListener('click', () => {
-  if (!confirm('Sign out of this remote?')) return;
+  if (!confirm(tr('Sign out of this remote?'))) return;
   state.mirrorOn = false;
   store.set('mirrorOn', false);
   renderMirrorBtn();
@@ -1731,23 +1747,27 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) tick
 /* ---------------- boot ---------------- */
 
 (function boot() {
-  const saved = store.get('auth');
-  if (store.get('bridgeLogoutPending')) {
-    finishBridgeLogout();
-  } else if (saved) {
-    state.server = saved.server;
-    state.token = saved.token;
-    state.userId = saved.userId;
-    state.userName = saved.userName;
-    enterApp();
-  }
-  // The bridge tells us which Jellyfin server it is configured for; the field
-  // stays editable for anyone running this against a different install.
-  $('server').value = store.get('lastServer') || '';
-  fetch(`${state.bridge}/api/config`)
-    .then(r => (r.ok ? r.json() : null))
-    .then(cfg => {
-      if (cfg?.defaultServer && !$('server').value) $('server').value = cfg.defaultServer;
-    })
-    .catch(() => {});
+  const start = () => {
+    const saved = store.get('auth');
+    if (store.get('bridgeLogoutPending')) {
+      finishBridgeLogout();
+    } else if (saved) {
+      state.server = saved.server;
+      state.token = saved.token;
+      state.userId = saved.userId;
+      state.userName = saved.userName;
+      enterApp();
+    }
+    // The bridge tells us which Jellyfin server it is configured for; the field
+    // stays editable for anyone running this against a different install.
+    $('server').value = store.get('lastServer') || '';
+    fetch(`${state.bridge}/api/config`)
+      .then(r => (r.ok ? r.json() : null))
+      .then(cfg => {
+        if (cfg?.defaultServer && !$('server').value) $('server').value = cfg.defaultServer;
+      })
+      .catch(() => {});
+  };
+  if (typeof AuraI18n !== 'undefined' && AuraI18n.pending) AuraI18n.ready.then(start);
+  else start();
 })();

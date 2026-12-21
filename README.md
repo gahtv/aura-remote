@@ -15,6 +15,7 @@ phone reads its live state, browses the library, and sends it commands.
 ![Theme](https://img.shields.io/badge/UI-Material%203%20Expressive-4285f4)
 ![Version](https://img.shields.io/badge/version-0.3.0-orange)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
+[![Crowdin](https://badges.crowdin.net/aura-music-player/localized.svg)](https://crowdin.com/project/aura-music-player)
 
 ![Aura Remote on desktop — Now Playing with word-synced lyrics](docs/images/desktop-now-playing.jpg)
 
@@ -42,7 +43,7 @@ phone reads its live state, browses the library, and sends it commands.
 - **Now Playing** — album artwork, track metadata, interactive seek bar, play/pause, next,
   previous, shuffle, and repeat. Commands are semantic intents, not synthetic key presses.
 - **Live queue** — view the TV's active queue and current track index; tap any row to jump
-  straight to it.
+  straight to it, or **Clear** to stop playback and empty it.
 - **Optional auto-launch** — start Aura from the phone when it isn't running on the TV (uses
   ADB when `ADB_SERIAL` is configured; everything else works without ADB).
 
@@ -113,6 +114,13 @@ phone reads its live state, browses the library, and sends it commands.
 - **Cast fallback** — pick any Cast TV or speaker to play a track directly through the bridge
   with play/pause, stop, and seek. Automatically falls back to Cast when no Aura session is
   active.
+
+### Languages
+
+- **English and Italian** — picked from the browser's language, loaded from
+  `server/web/i18n/*.json` with English fallback. Help translate Aura Remote into more
+  languages on [Crowdin](https://crowdin.com/project/aura-music-player) — no pull request
+  needed.
 
 ## Getting started
 
@@ -235,6 +243,12 @@ server/.venv/bin/python -m pytest tests/test_cast_discovery.py
 - **Auto-launch requires ADB** — launching a stopped Aura process is the only remaining
   ADB-dependent feature.
 - **No offline mode** — the PWA has no service worker.
+
+## Translations
+
+Translations for Aura Remote (and [Aura](https://github.com/gahtv/Aura)) are managed on
+[Crowdin](https://crowdin.com/project/aura-music-player). To add a new language or improve an
+existing translation, head to Crowdin — no pull request needed.
 
 ## AI usage
 
