@@ -25,7 +25,7 @@ def tv(monkeypatch, tmp_path):
     """A paired TV whose mirror link answers every request with its smart playlists."""
     requests = []
 
-    def aura_request(path, method="GET", timeout=4.0):
+    def aura_request(path, method="GET", timeout=4.0, token=None):
         requests.append((method, path))
         if path.startswith("/pair/request"):
             return io.BytesIO(json.dumps({"token": "new-token", "device": "Living Room TV"}).encode())
@@ -36,6 +36,7 @@ def tv(monkeypatch, tmp_path):
     monkeypatch.setattr(bridge, "AURA_OWNER_FILE", str(tmp_path / "aura_owner"))
     monkeypatch.setattr(bridge, "AURA_OWNER", "")
     monkeypatch.setattr(bridge, "_AURA_TOKEN", "old-token")
+    monkeypatch.setattr(bridge, "_AURA_OWNER_RECORD", None)
     monkeypatch.setattr(bridge, "_sessions", {
         "owner": {"created": bridge.time.time(), "userId": "u-owner"},
         "guest": {"created": bridge.time.time(), "userId": "u-guest"},
@@ -57,6 +58,7 @@ async def test_only_the_account_that_paired_the_tv_gets_its_smart_playlists(tv):
         assert response.status_code == 200
         assert response.json() == PLAYLISTS
         assert (await owner.get("/api/aura/smart-playlists", params={"id": "smart:favorites"})).status_code == 200
+    assert tv[-2:] == [("GET", "/smart-playlists"), ("GET", "/smart-playlists?id=smart%3Afavorites")]
 
     asked = len(tv)
     # A session from before user ids were recorded must sign in again.
@@ -112,7 +114,7 @@ async def test_concurrent_pairings_keep_the_token_aura_accepts_with_its_owner(tv
     issued = []
     second_asked = threading.Event()
 
-    def aura_request(path, method="GET", timeout=4.0):
+    def aura_request(path, method="GET", timeout=4.0, token=None):
         assert path.startswith("/pair/request")
         token = f"token-{len(issued) + 1}"
         issued.append(token)  # Aura keeps only the token of the latest Allow.
@@ -161,8 +163,8 @@ def test_state_files_named_without_a_directory_land_in_the_working_one(monkeypat
     monkeypatch.setattr(bridge, "SESSIONS_FILE", "sessions.json")
     monkeypatch.setattr(bridge, "_sessions", {"s": {"created": 1, "userId": "u"}})
     monkeypatch.setattr(bridge, "_AURA_TOKEN", "")
-    bridge._save_token("t")
-    bridge._save_owner("u", "t")
+    monkeypatch.setattr(bridge, "_AURA_OWNER_RECORD", None)
+    bridge._set_pairing("t", "u")
     bridge._save_sessions()
     assert (tmp_path / "aura_token").read_text() == "t"
     assert bridge._aura_owner() == "u"
@@ -176,3 +178,110 @@ def test_state_files_named_without_a_directory_land_in_the_working_one(monkeypat
     with caplog.at_level(logging.WARNING, logger="aura_remote"):
         bridge._save_owner("u", "t")
     assert "blocked/aura_owner" in caplog.text
+
+
+async def test_smart_playlist_requests_carry_the_token_their_owner_was_checked_against(tv, monkeypatch):
+    sent = []
+
+    def aura_request(path, method="GET", timeout=4.0, token=None):
+        sent.append(token)
+        if path.startswith("/pair/request"):
+            return io.BytesIO(json.dumps({"token": "new-token"}).encode())
+        return io.BytesIO(json.dumps(PLAYLISTS).encode())
+
+    monkeypatch.setattr(bridge, "_aura_request", aura_request)
+    async with client("owner") as owner:
+        await owner.post("/api/aura/pair", json={"name": "Phone"})
+        assert (await owner.get("/api/aura/smart-playlists")).status_code == 200
+    assert sent[-1] == "new-token"
+
+
+@pytest.mark.parametrize(
+    ("aura_status", "id", "status", "body"),
+    [
+        (404, None, 200, {"playlists": []}),  # an Aura without smart playlists
+        (404, "smart:gone", 404, {"detail": "unknown playlist"}),
+        (401, None, 401, {"detail": "pairing required"}),
+        (401, "smart:favorites", 401, {"detail": "pairing required"}),
+        (503, None, 503, {"detail": "Aura's library index is not ready"}),
+        (500, None, 502, {"detail": "Aura returned 500"}),
+    ],
+)
+async def test_aura_errors_map_to_bridge_answers(tv, monkeypatch, aura_status, id, status, body):
+    def aura_request(path, method="GET", timeout=4.0, token=None):
+        if path.startswith("/pair/request"):
+            return io.BytesIO(json.dumps({"token": "new-token"}).encode())
+        raise bridge.urllib.error.HTTPError(path, aura_status, "error", {}, io.BytesIO(b""))
+
+    monkeypatch.setattr(bridge, "_aura_request", aura_request)
+    async with client("owner") as owner:
+        await owner.post("/api/aura/pair", json={"name": "Phone"})
+        response = await owner.get("/api/aura/smart-playlists", params={"id": id} if id else None)
+    assert response.status_code == status
+    assert response.json() == body
+
+
+async def test_an_unreachable_tv_is_a_503(tv, monkeypatch):
+    def aura_request(path, method="GET", timeout=4.0, token=None):
+        if path.startswith("/pair/request"):
+            return io.BytesIO(json.dumps({"token": "new-token"}).encode())
+        raise OSError("no route to host")
+
+    monkeypatch.setattr(bridge, "_aura_request", aura_request)
+    async with client("owner") as owner:
+        await owner.post("/api/aura/pair", json={"name": "Phone"})
+        assert (await owner.get("/api/aura/smart-playlists")).status_code == 503
+
+
+async def test_a_lost_owner_write_never_falls_back_to_aura_owner(tv, monkeypatch, tmp_path, caplog):
+    """AURA_OWNER names an unrecorded token's account: a pairing whose owner was lost must not become one."""
+    monkeypatch.setattr(bridge, "AURA_OWNER", "u-guest")
+    (tmp_path / "aura_token").write_text("old-token")
+    (tmp_path / "blocked").write_text("")
+    monkeypatch.setattr(bridge, "AURA_OWNER_FILE", str(tmp_path / "blocked" / "aura_owner"))
+    async with client("owner") as owner:
+        with caplog.at_level(logging.WARNING, logger="aura_remote"):
+            assert (await owner.post("/api/aura/pair", json={"name": "Phone"})).status_code == 200
+        assert "could not save the pairing owner" in caplog.text
+        # The owner is known in memory: the write failure changes nothing now...
+        assert (await owner.get("/api/aura/smart-playlists")).status_code == 200
+    async with client("guest") as guest:
+        assert (await guest.get("/api/aura/smart-playlists")).status_code == 403
+    # ...and the new token is not saved without its owner, so a restart does
+    # not hand it to AURA_OWNER: it finds the old token, which Aura refuses.
+    assert (tmp_path / "aura_token").read_text() == "old-token"
+
+
+async def test_the_owner_is_saved_before_the_token_and_read_from_memory(tv, monkeypatch, tmp_path):
+    written = []
+    write_private = bridge._write_private
+
+    def record(path, text):
+        written.append(path)
+        write_private(path, text)
+
+    monkeypatch.setattr(bridge, "_write_private", record)
+    async with client("owner") as owner:
+        await owner.post("/api/aura/pair", json={"name": "Phone"})
+    assert written == [str(tmp_path / "aura_owner"), str(tmp_path / "aura_token")]
+
+    # The files are not read back on each request: losing one does not move the pairing.
+    (tmp_path / "aura_owner").unlink()
+    assert bridge._aura_owner() == "u-owner"
+    # The owner reloads from disk at start, bound to its token.
+    (tmp_path / "aura_owner").write_text(json.dumps({"user": "u-owner", "token": bridge._token_digest("new-token")}))
+    assert bridge._load_owner() == {"user": "u-owner", "token": bridge._token_digest("new-token")}
+
+
+def test_an_unreadable_owner_file_is_logged(monkeypatch, tmp_path, caplog):
+    monkeypatch.setattr(bridge, "AURA_OWNER_FILE", str(tmp_path / "aura_owner"))
+    assert bridge._load_owner() is None  # never paired: nothing to say
+    (tmp_path / "aura_owner").write_text("{not json")
+    with caplog.at_level(logging.WARNING, logger="aura_remote"):
+        assert bridge._load_owner() is None
+    assert "could not read the pairing owner" in caplog.text
+    caplog.clear()
+    (tmp_path / "aura_owner").write_text(json.dumps({"user": ""}))
+    with caplog.at_level(logging.WARNING, logger="aura_remote"):
+        assert bridge._load_owner() is None
+    assert "malformed pairing owner" in caplog.text

@@ -135,7 +135,11 @@ Three credentials exist in the system, and none is shared with the wrong party:
    paired before owners were recorded serves them to no one until `AURA_OWNER` names the user or
    the TV is paired again (remove `AURA_TOKEN_FILE`). Pairings are saved one at a time, each
    token bound to the account that received it, and a bridge session from before user ids were
-   recorded is refused, so the PWA renews it with its Jellyfin token.
+   recorded is refused, so the PWA renews it with its Jellyfin token. The bridge checks the owner
+   from memory, where the token and its owner change together, and asks Aura with the very token
+   it checked. On disk the owner is written first; if that write fails the new token stays in
+   memory only, so a restart never pairs a token whose owner was lost with `AURA_OWNER` (it finds
+   the previous token, which Aura refuses: pair again).
 
 ### Revoking access
 

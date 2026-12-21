@@ -135,23 +135,34 @@ def _load_token() -> str:
 
 
 def _save_token(token: str) -> None:
-    global _AURA_TOKEN
-    _AURA_TOKEN = token
     try:
         _write_private(AURA_TOKEN_FILE, token)
     except OSError as exc:
         log.warning("could not save the Aura pairing token to %s: %s", AURA_TOKEN_FILE, exc)
 
 
-_AURA_TOKEN = _load_token()
-
-
 def _token_digest(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def _save_owner(user_id: str, token: str) -> None:
-    """Bind a pairing token to the Jellyfin user that asked for it."""
+def _load_owner() -> dict | None:
+    """The owner record saved by the last pairing: {"user": id, "token": digest}."""
+    try:
+        with open(AURA_OWNER_FILE) as fh:
+            data = json.load(fh)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
+        log.warning("could not read the pairing owner from %s: %s", AURA_OWNER_FILE, exc)
+        return None
+    if not isinstance(data, dict) or not data.get("user") or not data.get("token"):
+        log.warning("ignoring a malformed pairing owner in %s", AURA_OWNER_FILE)
+        return None
+    return {"user": str(data["user"]), "token": str(data["token"])}
+
+
+def _save_owner(user_id: str, token: str) -> bool:
+    """Bind a pairing token to the Jellyfin user that asked for it, on disk."""
     if not user_id:
         # An owner nobody can match would hide the smart playlists from everyone.
         raise ValueError("a pairing owner needs a Jellyfin user id")
@@ -159,6 +170,8 @@ def _save_owner(user_id: str, token: str) -> None:
         _write_private(AURA_OWNER_FILE, json.dumps({"user": user_id, "token": _token_digest(token)}))
     except OSError as exc:
         log.warning("could not save the pairing owner to %s: %s", AURA_OWNER_FILE, exc)
+        return False
+    return True
 
 
 # Held from the request to Aura until its token and owner are saved: Aura asks
@@ -167,28 +180,59 @@ def _save_owner(user_id: str, token: str) -> None:
 # the account that received it.
 _pairing_lock = threading.Lock()
 
+# The token in use and its owner record change together under this lock, which
+# is only held for the swap, so a reader never sees one without the other.
+# Ownership is decided from memory: a failed or half-done write of the files
+# cannot hand the pairing to someone else.
+_pairing_state_lock = threading.Lock()
+_AURA_TOKEN = _load_token()
+_AURA_OWNER_RECORD = _load_owner()
+
+
+def _set_pairing(token: str, user_id: str) -> None:
+    """Make token the bridge's pairing, owned by user_id, in memory and on disk."""
+    global _AURA_TOKEN, _AURA_OWNER_RECORD
+    if not user_id:
+        raise ValueError("a pairing owner needs a Jellyfin user id")
+    # The owner goes to disk first, and a token whose owner could not be saved
+    # stays in memory only: after a restart a token on disk without its owner
+    # record would fall back to AURA_OWNER, another account. The previous token
+    # it leaves on disk is one Aura no longer accepts.
+    if _save_owner(user_id, token):
+        _save_token(token)
+    else:
+        log.warning("the new pairing is kept in memory only: pair the TV again after a restart")
+    with _pairing_state_lock:
+        _AURA_TOKEN = token
+        _AURA_OWNER_RECORD = {"user": user_id, "token": _token_digest(token)}
+
+
+def _aura_pairing() -> tuple[str, str]:
+    """The token in use and its Jellyfin owner ("" when no account is known), read together."""
+    with _pairing_state_lock:
+        token, record = _AURA_TOKEN, _AURA_OWNER_RECORD
+    if not token:
+        return "", ""
+    # An owner recorded for another token (an older pairing, AURA_TOKEN) does not carry over.
+    if record and record["token"] == _token_digest(token):
+        return token, record["user"]
+    return token, AURA_OWNER
+
 
 def _aura_owner() -> str:
     """The pairing's Jellyfin user id, or "" when no account is known for this token."""
-    if not _AURA_TOKEN:
-        return ""
-    try:
-        with open(AURA_OWNER_FILE) as fh:
-            data = json.load(fh)
-        # An owner recorded for another token (a new pairing, AURA_TOKEN) does not carry over.
-        if data.get("token") == _token_digest(_AURA_TOKEN) and data.get("user"):
-            return str(data["user"])
-    except (OSError, ValueError, AttributeError):
-        pass
-    return AURA_OWNER
+    return _aura_pairing()[1]
 
 
-def _aura_request(path: str, method: str = "GET", timeout: float = 4.0):
+def _aura_request(path: str, method: str = "GET", timeout: float = 4.0, token: str | None = None):
+    """Ask Aura's mirror link, with token (default: the bridge's current pairing)."""
     if not AURA_LINK:
         raise HTTPException(503, "AURA_LINK is not configured")
     req = urllib.request.Request(f"http://{AURA_LINK}{path}", method=method)
-    if _AURA_TOKEN:
-        req.add_header("X-Aura-Token", _AURA_TOKEN)
+    if token is None:
+        token = _AURA_TOKEN
+    if token:
+        req.add_header("X-Aura-Token", token)
     return urllib.request.urlopen(req, timeout=timeout)
 AURA_ACTIVITY = os.environ.get("AURA_ACTIVITY", "com.hans.aura/.MainActivity")
 ADB_TIMEOUT = 12
@@ -840,9 +884,7 @@ def aura_pair(req: PairRequest, request: Request):
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(503, f"Aura mirror link unreachable: {exc}") from exc
 
-        token = data["token"]
-        _save_token(token)
-        _save_owner(user_id, token)
+        _set_pairing(data["token"], user_id)
     return {"paired": True, "device": data.get("device"), "requested": req.name}
 
 
@@ -869,12 +911,14 @@ def aura_smart_playlists(request: Request, id: str | None = None):
     They are built from the TV account's library data (its favorites, plays), so
     only the account the TV is paired for gets them, not every bridge user.
     """
-    owner = _aura_owner()
+    # The owner check and the request use one snapshot of the pairing, so a
+    # pairing that lands in between cannot answer with another account's data.
+    token, owner = _aura_pairing()
     if not owner or _session_user_id(request) != owner:
         raise HTTPException(403, "smart playlists belong to the account that paired the TV")
     query = f"?{urllib.parse.urlencode({'id': id})}" if id else ""
     try:
-        with _aura_request(f"/smart-playlists{query}", timeout=10) as resp:
+        with _aura_request(f"/smart-playlists{query}", timeout=10, token=token) as resp:
             return json.load(resp)
     except urllib.error.HTTPError as exc:
         if exc.code == 404 and not id:
