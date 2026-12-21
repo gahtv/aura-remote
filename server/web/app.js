@@ -145,10 +145,15 @@ async function bridgeFetch(path, opts = {}) {
   if (!state.bridgeReady) throw new Error(state.bridgeError || 'no bridge session');
   let res = await fetch(state.bridge + path, opts);
   if (res.status === 401 && epoch === authEpoch) {
-    if (await ensureBridgeSession(true) && epoch === authEpoch) {
+    const renewed = await ensureBridgeSession(true);
+    if (epoch === authEpoch) {
+      // Without a bridge session the 401 is the bridge's own, not the TV refusing
+      // the pairing: callers must not take it for an answer from the TV.
+      if (!renewed) throw new Error(state.bridgeError || 'no bridge session');
       res = await fetch(state.bridge + path, opts);
     }
   }
+  if (epoch !== authEpoch || !state.token) throw new Error('signed out');
   return res;
 }
 
@@ -345,6 +350,11 @@ async function logout() {
   state.playlistItems = null;
   // The next account looks for its remembered target afresh.
   state.targetsLoaded = false;
+  state.target = null;
+  state.sessions = [];
+  state.castTargets = [];
+  clearTargetView();
+  renderQueue(true);
   // The sheets sit outside #main: an open one would stay over Sign in, and the
   // next account would play the tracks it listed.
   closeSheet('detailSheet');
@@ -442,12 +452,17 @@ function scoreAura(s) {
 }
 
 async function refreshTargets() {
+  const epoch = authEpoch;
   const [sessionsRes, castRes] = await Promise.all([
     api('/Sessions').catch(() => null),
     bridgeFetch(`/api/targets`).catch(() => null),
   ]);
 
   const sessions = sessionsRes && sessionsRes.ok ? await sessionsRes.json() : [];
+  const cast = castRes && castRes.ok ? (await castRes.json()).targets : [];
+  // Signed out meanwhile: these targets were looked up for the previous account.
+  if (epoch !== authEpoch) return;
+
   const own = sessions.find(s => s.DeviceId === state.deviceId);
   state.link.ownEndpoint = own?.RemoteEndPoint || '';
   // A Quick Connect session has no address until a request that concerns the
@@ -466,7 +481,6 @@ async function refreshTargets() {
       raw: s,
     }));
 
-  const cast = castRes && castRes.ok ? (await castRes.json()).targets : [];
   state.castTargets = cast.map(t => ({
     kind: 'cast', key: 'cast:' + t.name, label: t.name, sub: t.model || t.host,
   }));

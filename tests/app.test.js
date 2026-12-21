@@ -1152,6 +1152,54 @@ test('no bridge request leaves before the new account\'s bridge sign-in has set 
   assert.ok(!gone.calls.some(c => c.url.includes('/api/aura/')));
 });
 
+test('a bridge sign-in that cannot be renewed is not taken for the TV refusing the pairing', async () => {
+  let bridgeUp = false;
+  const app = loadApp(({ url }) => {
+    if (bridgeUp) return null;
+    if (url.endsWith('/api/session/login')) return { ok: false, status: 502, text: async () => 'Jellyfin unreachable' };
+    if (url.includes('/api/aura/')) return { ok: false, status: 401, text: async () => 'bridge login required' };
+    return null;
+  }, { lib: 'playlists' });
+  app.respondWith('/api/aura/smart-playlists', { playlists: [{ id: 'smart:fav', name: 'Fav', covers: [] }] });
+  app.select('aura:s1');
+  app.run(`state.bridgeReady = true; state.unpaired = false`);
+  await app.run(`loadLibrary()`);
+  assert.equal(app.run(`state.smartAnswered`), false);
+
+  app.run(`state.bridgeReady = true; state.smart = [{ id: 'smart:old', name: 'Old', covers: [] }]`);
+  await app.run(`pollMirror()`);
+  assert.equal(app.run(`state.unpaired`), false);
+  assert.equal(app.run(`state.smart.length`), 1);
+
+  // Once the bridge is back, the mirror poll asks for the playlists again.
+  bridgeUp = true;
+  await app.run(`pollMirror()`);
+  await new Promise(done => setImmediate(done));
+  assert.equal(app.run(`state.smartAnswered`), true);
+  assert.equal(app.run(`state.smart[0].id`), 'smart:fav');
+});
+
+test('signing out forgets the target, and a lookup still on the wire cannot bring it back', async () => {
+  const sessions = deferred();
+  const app = loadApp(({ url }) => (url.includes('/Sessions') ? sessions.promise : null), { targetKey: 'cast:Kitchen' });
+  app.respondWith('/api/targets', { targets: [{ name: 'Kitchen', model: 'Nest Audio' }] });
+  app.select('aura:s1');
+  app.run(`state.np = { title: 'Song' }; state.queue = [{ id: 'q1', title: 'Song' }]`);
+  const lookup = app.run(`refreshTargets()`);
+  await app.run(`logout()`);
+  const empty = () => {
+    assert.equal(app.run(`state.target`), null);
+    assert.equal(app.run(`state.sessions.length + state.castTargets.length + state.queue.length`), 0);
+    assert.equal(app.run(`state.np`), null);
+    assert.equal(app.run(`state.targetsLoaded`), false);
+    assert.equal(app.run(`linkReachesTarget()`), false);
+  };
+  empty();
+  sessions.resolve({ ok: true, status: 200, json: async () => [{ Id: 's1', Client: 'Aura', SupportsRemoteControl: true, DeviceName: 'TV' }] });
+  await lookup;
+  empty();
+});
+
 test('a TV that stops accepting the pairing drops its smart playlists, and pairing it elsewhere brings them back', async () => {
   let paired = true;
   const refuse = { ok: false, status: 401, json: async () => ({}), text: async () => '' };
