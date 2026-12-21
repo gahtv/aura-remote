@@ -171,7 +171,7 @@ Nothing is hardcoded, and each feature reports itself as unconfigured until set
 | `ALLOWED_SERVERS` | Yes | Comma-separated Jellyfin origins the bridge will authenticate against. |
 | `DEFAULT_JELLYFIN_URL` | No | Prefilled in the sign-in form. |
 | `AURA_LINK` | For Connect features | `<tv-ip>:8099` — Aura's LAN mirror link. |
-| `ADB_SERIAL` | No | `<tv-ip>:5555` — only for launching Aura, or bringing it to the front from the idle card. |
+| `ADB_SERIAL` | No | `<tv-ip>:5555` — only for launching Aura, or bringing it to the front from the idle card. With `AURA_LINK` set, it should be the same TV: the idle-card button shows only for the linked TV. |
 | `STATIC_TARGETS` | No | Comma-separated Cast hosts to probe directly when mDNS multicast is filtered (bridged Docker). |
 | `BRIDGE_PORT` | No | Host port for the UI and API (default `8100`). |
 | `AURA_TOKEN_FILE` | No | Path to store the Aura pairing token (default `/data/aura_token`). |

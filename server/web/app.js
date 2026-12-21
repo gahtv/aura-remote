@@ -372,6 +372,12 @@ function linkReachesTarget() {
   return !state.target || targetIsLinked();
 }
 
+// ADB reaches a single TV: the linked one when AURA_LINK is set, else the only Aura TV.
+function adbReachesTarget() {
+  if (!state.adbConfigured || state.target?.kind !== 'aura') return false;
+  return !state.link.address || targetIsLinked();
+}
+
 function looksLikeEmulator(session) {
   const name = `${session.DeviceName || ''} ${session.Client || ''}`;
   const endpoint = session.RemoteEndPoint || '';
@@ -443,6 +449,7 @@ function clearTargetView() {
   state.queueSig = '';
   state.mirrorSig = '';
   $('dpadMsg').textContent = '';
+  renderNowPlaying();
 }
 
 function renderTargetLabel() {
@@ -548,7 +555,7 @@ function renderNowPlaying() {
     idle.classList.toggle('hidden', canLaunch);
     active.classList.add('hidden');
     // Aura may be idle behind another app (Kodi, the launcher): bring it to the front.
-    open.classList.toggle('hidden', canLaunch || !state.adbConfigured || state.target?.kind !== 'aura');
+    open.classList.toggle('hidden', canLaunch || !adbReachesTarget());
     open.textContent = state.launching ? tr('Starting…') : tr('Open Aura on the TV');
     open.disabled = state.launching;
 
@@ -682,8 +689,19 @@ function startPolling() {
 
 // Opens Aura from the idle card, where the launch message is not shown: errors become a toast.
 async function openAura() {
+  if (!adbReachesTarget()) return renderNowPlaying();
   await launchAura(true);
   if (state.launchError) toast(tr('Could not start Aura — {error}', { error: state.launchError }));
+}
+
+// FastAPI errors come as {"detail": "..."}; anything else is shown as sent.
+async function errorText(res) {
+  const text = await res.text();
+  try {
+    const detail = JSON.parse(text)?.detail;
+    if (typeof detail === 'string' && detail) return detail;
+  } catch { /* not JSON */ }
+  return text;
 }
 
 async function launchAura(manual = false) {
@@ -700,7 +718,7 @@ async function launchAura(manual = false) {
   try {
     const res = await bridgeFetch(`/api/launch`, { method: 'POST' });
     if (epoch !== authEpoch) return;
-    if (!res.ok) throw new Error((await res.text()).slice(0, 140));
+    if (!res.ok) throw new Error((await errorText(res)).slice(0, 140));
     toast(tr('Aura starting…'), 2500);
     setTimeout(() => { if (epoch === authEpoch) tick(); }, 3000);
   } catch (e) {
