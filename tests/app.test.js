@@ -767,6 +767,15 @@ test('the heart forgets its playlist when the sheet closes or shows something el
   }
 });
 
+test('a translation with quotes cannot break the heart\'s markup', async () => {
+  const app = loadApp();
+  app.run(`tr = text => text === 'Add to favorites' ? 'Ajouter aux "favoris" <3' : text`);
+  app.run(`renderPlaylistSheet({ Id: 'p1', Name: 'Mix', Type: 'Playlist' }, [])`);
+  const heart = renderedButton(app.run(`$('sheetActions').innerHTML`), 'data-favorite');
+  assert.equal(heart.title, 'Ajouter aux &quot;favoris&quot; &lt;3');
+  assert.match(heart.innerHTML, /<span class="sr-only">Ajouter aux &quot;favoris&quot; &lt;3<\/span>/);
+});
+
 test('a playlist keeps its own order, also when the TV opens it, and skips videos', async () => {
   const app = loadApp();
   app.respondWith('/Items/p1', { Id: 'p1', Name: 'Mix', Type: 'Playlist' });
