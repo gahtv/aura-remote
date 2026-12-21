@@ -42,6 +42,9 @@ const state = {
   np: null, seeking: false, repeat: 'RepeatNone', shuffle: false,
   launching: false, lastLaunch: 0, launchError: '',
   autoLaunch: store.get('autoLaunch') !== false,
+  // Whether the bridge can start Aura on the TV over ADB (from /api/config).
+  adbConfigured: false,
+  auraConfigured: false,
   lib: LIB_TABS.includes(store.get('lib')) ? store.get('lib') : 'albums',
   atmos: null,
   mirrorOn: store.get('mirrorOn') === true,
@@ -355,6 +358,7 @@ async function loadLink() {
     if (res.ok) {
       state.link.address = (await res.json()).link || '';
       state.link.loaded = true;
+      if (state.token) renderNowPlaying();
     }
   } catch { /* bridge unreachable — retried on the next mirror poll */ }
   finally { state.link.loading = false; }
@@ -374,6 +378,13 @@ function targetIsLinked() {
 // With nothing selected yet there is only the linked TV to talk to.
 function linkReachesTarget() {
   return !state.target || targetIsLinked();
+}
+
+// ADB reaches a single TV: the linked one when AURA_LINK is set, else any Aura TV.
+// Until the link's address is known, the linked TV cannot be told apart.
+function adbReachesTarget() {
+  if (!state.adbConfigured || state.target?.kind !== 'aura') return false;
+  return state.link.address ? targetIsLinked() : !state.auraConfigured;
 }
 
 function looksLikeEmulator(session) {
@@ -447,6 +458,7 @@ function clearTargetView() {
   state.queueSig = '';
   state.mirrorSig = '';
   $('dpadMsg').textContent = '';
+  renderNowPlaying();
 }
 
 function renderTargetLabel() {
@@ -544,12 +556,17 @@ function renderNowPlaying() {
   const idle = $('npIdle');
   const launch = $('npLaunch');
   const active = $('npActive');
+  const open = $('btnOpenAura');
 
   if (!np) {
     const canLaunch = !state.sessions.length;
     launch.classList.toggle('hidden', !canLaunch);
     idle.classList.toggle('hidden', canLaunch);
     active.classList.add('hidden');
+    // Aura may be idle behind another app (Kodi, the launcher): bring it to the front.
+    open.classList.toggle('hidden', canLaunch || !adbReachesTarget());
+    open.textContent = state.launching ? tr('Starting…') : tr('Open Aura on the TV');
+    open.disabled = state.launching;
 
     if (canLaunch) {
       $('launchMsg').textContent = state.launching
@@ -567,6 +584,7 @@ function renderNowPlaying() {
 
   launch.classList.add('hidden');
   idle.classList.add('hidden');
+  open.classList.add('hidden');
   active.classList.remove('hidden');
 
   if (np.item) {
@@ -680,6 +698,24 @@ function startPolling() {
 
 /* ---------------- launching ---------------- */
 
+// Opens Aura from the idle card, where the launch message is not shown: errors become a toast.
+async function openAura() {
+  if (!adbReachesTarget()) return renderNowPlaying();
+  const epoch = authEpoch;
+  await launchAura(true);
+  if (epoch === authEpoch && state.launchError) toast(tr('Could not start Aura — {error}', { error: state.launchError }));
+}
+
+// FastAPI errors come as {"detail": "..."}; anything else is shown as sent.
+async function errorText(res) {
+  const text = await res.text();
+  try {
+    const detail = JSON.parse(text)?.detail;
+    if (typeof detail === 'string' && detail) return detail;
+  } catch { /* not JSON */ }
+  return text;
+}
+
 async function launchAura(manual = false) {
   if (!state.token || state.launching) return;
   if (!manual && !state.autoLaunch) return;
@@ -694,7 +730,7 @@ async function launchAura(manual = false) {
   try {
     const res = await bridgeFetch(`/api/launch`, { method: 'POST' });
     if (epoch !== authEpoch) return;
-    if (!res.ok) throw new Error((await res.text()).slice(0, 140));
+    if (!res.ok) throw new Error((await errorText(res)).slice(0, 140));
     toast(tr('Aura starting…'), 2500);
     setTimeout(() => { if (epoch === authEpoch) tick(); }, 3000);
   } catch (e) {
@@ -1576,6 +1612,7 @@ $('btnPair').addEventListener('click', pairWithTv);
 $('btnShuffle').addEventListener('click', toggleShuffle);
 $('btnClearQueue').addEventListener('click', clearQueue);
 $('btnLaunch').addEventListener('click', () => launchAura(true));
+$('btnOpenAura').addEventListener('click', openAura);
 
 $('autoChk').checked = state.autoLaunch;
 $('autoChk').addEventListener('change', e => {
@@ -1732,6 +1769,9 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) tick
       .then(r => (r.ok ? r.json() : null))
       .then(cfg => {
         if (cfg?.defaultServer && !$('server').value) $('server').value = cfg.defaultServer;
+        state.adbConfigured = !!cfg?.adbConfigured;
+        state.auraConfigured = !!cfg?.auraConfigured;
+        if (state.token) renderNowPlaying();
       })
       .catch(() => {});
   };

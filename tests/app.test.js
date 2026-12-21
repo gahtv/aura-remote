@@ -1019,3 +1019,116 @@ test('a slow artist request does not replace the album opened afterward', async 
   assert.equal(app.run(`$('sheetTitle').textContent`), 'Record');
   assert.equal(app.run(`$('sheetBanner').src`), undefined);
 });
+
+test('the idle card offers to open Aura on the TV when the bridge can launch it', () => {
+  const app = loadApp();
+  const hidden = () => app.run(`$('btnOpenAura').classList.contains('hidden')`);
+  app.run(`state.np = null; renderNowPlaying()`);
+  assert.equal(hidden(), true, 'no ADB on the bridge: nothing to press');
+
+  app.run(`state.adbConfigured = true; state.target = state.sessions[0]; renderNowPlaying()`);
+  assert.equal(hidden(), false);
+  assert.equal(app.run(`$('btnOpenAura').textContent`), 'Open Aura on the TV');
+
+  // Another kind of target (a Cast device): ADB would open Aura on a different screen.
+  app.run(`state.target = { kind: 'cast', key: 'cast:k', label: 'Kitchen' }; renderNowPlaying()`);
+  assert.equal(hidden(), true);
+  app.run(`state.target = state.sessions[0]`);
+
+  // With AURA_LINK set, ADB_SERIAL is the linked TV: another Aura TV would see a different screen open.
+  app.run(`state.target = state.sessions[1]; renderNowPlaying()`);
+  assert.equal(hidden(), true);
+  // Without AURA_LINK there is no way to tell, and ADB_SERIAL is taken as the TV.
+  app.run(`state.link.address = ''; renderNowPlaying()`);
+  assert.equal(hidden(), false);
+  app.run(`state.link.address = '192.168.1.50:8099'; state.target = state.sessions[0]`);
+
+  // Aura not running at all: the existing Start card takes over.
+  app.run(`state.sessions = []; renderNowPlaying()`);
+  assert.equal(hidden(), true);
+  assert.equal(app.run(`$('npLaunch').classList.contains('hidden')`), false);
+
+  // Something playing: no idle card, no button.
+  app.run(`state.sessions = [{ kind: 'aura', key: 'aura:s1', sessionId: 's1', raw: {} }];
+    state.np = { item: { Name: 'Song' }, positionTicks: 0, paused: false }; renderNowPlaying()`);
+  assert.equal(hidden(), true);
+});
+
+test('switching to a Cast target hides the open button before the next poll', () => {
+  const app = loadApp();
+  const hidden = () => app.run(`$('btnOpenAura').classList.contains('hidden')`);
+  app.run(`state.adbConfigured = true; state.target = state.sessions[0];
+    state.np = null; renderNowPlaying()`);
+  assert.equal(hidden(), false);
+  app.run(`state.castTargets = [{ kind: 'cast', key: 'cast:k', label: 'Kitchen' }]; selectTarget('cast:k')`);
+  assert.equal(hidden(), true);
+});
+
+test('opening Aura from the idle card launches it, and a refusal says why', async () => {
+  let refuse = false;
+  const app = loadApp(({ url }) => url.endsWith('/api/launch') && refuse
+    ? { ok: false, status: 503, text: async () => '{"detail":"ADB_SERIAL is not configured"}' } : null);
+  await new Promise(resolve => setImmediate(resolve)); // let the startup /api/config answer first
+  app.run(`state.adbConfigured = true; state.target = state.sessions[0]; state.np = null`);
+  await app.run('openAura()');
+  assert.deepEqual(app.calls.map(c => [new URL(c.url).pathname, c.method]), [['/api/launch', 'POST']]);
+  assert.equal(app.run(`$('toast').textContent`), 'Aura starting…');
+
+  refuse = true;
+  await app.run('openAura()');
+  assert.equal(app.run(`$('toast').textContent`), 'Could not start Aura — ADB_SERIAL is not configured');
+  assert.equal(app.run(`$('btnOpenAura').disabled`), false);
+});
+
+test('the open button does nothing once the target is a TV that ADB does not reach', async () => {
+  const app = loadApp();
+  await new Promise(resolve => setImmediate(resolve));
+  app.run(`state.adbConfigured = true; state.np = null; state.target = state.sessions[1]`);
+  await app.run('openAura()');
+  assert.deepEqual(app.calls, []);
+  assert.equal(app.run(`$('btnOpenAura').classList.contains('hidden')`), true);
+  app.run(`state.target = { kind: 'cast', key: 'cast:k', label: 'Kitchen' }`);
+  await app.run('openAura()');
+  assert.deepEqual(app.calls, []);
+});
+
+test('a launch error that is not JSON is shown as sent', async () => {
+  const app = loadApp(({ url }) => url.endsWith('/api/launch')
+    ? { ok: false, status: 502, text: async () => 'Bad Gateway' } : null);
+  await new Promise(resolve => setImmediate(resolve)); // let the startup /api/config answer first
+  app.run(`state.adbConfigured = true; state.target = state.sessions[0]; state.np = null`);
+  await app.run('openAura()');
+  assert.equal(app.run(`$('toast').textContent`), 'Could not start Aura — Bad Gateway');
+});
+
+test('with AURA_LINK configured, the open button waits until the link address is known', async () => {
+  const app = loadApp();
+  await new Promise(resolve => setImmediate(resolve)); // let the startup /api/config answer first
+  const hidden = () => app.run(`$('btnOpenAura').classList.contains('hidden')`);
+  app.run(`state.adbConfigured = true; state.auraConfigured = true; state.link.address = '';
+    state.link.loaded = false; state.target = state.sessions[1]; state.np = null; renderNowPlaying()`);
+  assert.equal(hidden(), true, 'a TV that may not be the linked one');
+  await app.run('openAura()');
+  assert.deepEqual(app.calls, []);
+
+  // /api/aura/paired answers: the linked TV gets its button without waiting for a poll.
+  app.run(`state.target = state.sessions[0]`);
+  await app.run('loadLink()');
+  assert.equal(hidden(), false);
+  app.run(`state.target = state.sessions[1]; renderNowPlaying()`);
+  assert.equal(hidden(), true);
+});
+
+test('a launch error from before a new sign-in is not shown', async () => {
+  let finish;
+  const app = loadApp(({ url }) => url.endsWith('/api/launch')
+    ? new Promise(resolve => { finish = resolve; }) : null);
+  await new Promise(resolve => setImmediate(resolve));
+  app.run(`state.adbConfigured = true; state.target = state.sessions[0]; state.np = null; toast('')`);
+  const opening = app.run('openAura()');
+  await new Promise(resolve => setImmediate(resolve));
+  app.run(`authEpoch++; state.launching = false; state.launchError = 'old session'`);
+  finish({ ok: false, status: 503, text: async () => '{"detail":"too late"}' });
+  await opening;
+  assert.equal(app.run(`$('toast').textContent`), '');
+});
