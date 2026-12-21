@@ -100,10 +100,11 @@ let bridgeLogin = null;
 
 async function ensureBridgeSession(force = false) {
   if (!state.token) return false;
+  // A login on the wire (also a forced one, while bridgeReady is still true)
+  // is the one to wait for.
+  if (bridgeLogin) return bridgeLogin;
   if (state.bridgeReady && !force) return true;
-  if (!bridgeLogin) {
-    bridgeLogin = loginBridgeSession().finally(() => { bridgeLogin = null; });
-  }
+  bridgeLogin = loginBridgeSession().finally(() => { bridgeLogin = null; });
   return bridgeLogin;
 }
 
@@ -337,6 +338,8 @@ async function logout() {
   state.smartAnswered = false;
   state.smartAsk = null;
   state.playlistItems = null;
+  // The next account looks for its remembered target afresh.
+  state.targetsLoaded = false;
   // The sheets sit outside #main: an open one would stay over Sign in, and the
   // next account would play the tracks it listed.
   closeSheet('detailSheet');
@@ -465,7 +468,9 @@ async function refreshTargets() {
     || state.castTargets.find(t => TV_HINT.test(t.label))
     || state.castTargets[0]
     || null;
-  state.targetsLoaded = true;
+  // Only a complete answer says the remembered target is gone; after a failed
+  // fetch it may just not have been listed.
+  if (sessionsRes?.ok && castRes?.ok) state.targetsLoaded = true;
 
   if (state.target?.key !== previousKey) {
     clearTargetView();

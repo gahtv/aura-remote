@@ -864,11 +864,13 @@ test('signing out forgets the smart playlists and drops a library load still on 
 
 test('signing out closes the open sheets and forgets the tracks they listed', async () => {
   const app = loadApp();
+  app.run(`state.targetsLoaded = true`);
   app.run(`openSheet('detailSheet'); openSheet('deviceSheet'); state.sheetTracks = ['a', 'b']`);
   await app.run(`logout()`);
   assert.equal(app.run(`$('detailSheet').classList.contains('hidden')`), true);
   assert.equal(app.run(`$('deviceSheet').classList.contains('hidden')`), true);
   assert.equal(app.run(`state.sheetTracks.length`), 0);
+  assert.equal(app.run(`state.targetsLoaded`), false);
 });
 
 test('no bridge request leaves before the new account\'s bridge sign-in has set its cookie', async () => {
@@ -891,6 +893,17 @@ test('no bridge request leaves before the new account\'s bridge sign-in has set 
   refused.run(`state.bridgeReady = false`);
   assert.deepEqual(JSON.parse(JSON.stringify(await refused.run(`loadSmartPlaylists()`))), { playlists: [], answered: false });
   assert.deepEqual(refused.calls.map(c => new URL(c.url).pathname), ['/api/session/login']);
+
+  // A forced renewal (after a 401) is waited for too, though bridgeReady is still true.
+  const renew = deferred();
+  const renewing = loadApp(({ url }) => (url.endsWith('/api/session/login') ? renew.promise : null));
+  renewing.run(`ensureBridgeSession(true)`);
+  const waiting = renewing.run(`bridgeFetch('/api/aura/state')`);
+  await new Promise(done => setImmediate(done));
+  assert.deepEqual(renewing.calls.map(c => new URL(c.url).pathname), ['/api/session/login']);
+  renew.resolve({ ok: true, status: 200 });
+  await waiting;
+  assert.deepEqual(renewing.calls.map(c => new URL(c.url).pathname), ['/api/session/login', '/api/aura/state']);
 
   // A sign-out while the sign-in is on the wire drops the request.
   const late = deferred();
@@ -947,6 +960,15 @@ test('a remembered target still being looked for is not given the linked TV\'s s
   await new Promise(done => setImmediate(done));
   assert.equal(app.run(`state.target.key`), 'cast:Kitchen');
   assert.ok(!app.calls.some(c => c.url.includes('smart-playlists')));
+
+  // A failed lookup does not say the remembered target is gone.
+  const flaky = loadApp(({ url }) => (url.includes('/api/targets') ? { ok: false, status: 502 } : null),
+    { lib: 'playlists', targetKey: 'cast:Kitchen' });
+  flaky.respondWith('/Sessions', []);
+  flaky.run(`state.target = null`);
+  await flaky.run(`refreshTargets()`);
+  assert.equal(flaky.run(`state.targetsLoaded`), false);
+  assert.equal(flaky.run(`linkReachesTarget()`), false);
 
   // Not found at all: the linked TV is the only one left to talk to.
   const lost = loadApp(() => null, { lib: 'playlists', targetKey: 'cast:Kitchen' });
