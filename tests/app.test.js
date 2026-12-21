@@ -866,3 +866,35 @@ test('a launch error that is not JSON is shown as sent', async () => {
   await app.run('openAura()');
   assert.equal(app.run(`$('toast').textContent`), 'Could not start Aura — Bad Gateway');
 });
+
+test('with AURA_LINK configured, the open button waits until the link address is known', async () => {
+  const app = loadApp();
+  await new Promise(resolve => setImmediate(resolve)); // let the startup /api/config answer first
+  const hidden = () => app.run(`$('btnOpenAura').classList.contains('hidden')`);
+  app.run(`state.adbConfigured = true; state.auraConfigured = true; state.link.address = '';
+    state.link.loaded = false; state.target = state.sessions[1]; state.np = null; renderNowPlaying()`);
+  assert.equal(hidden(), true, 'a TV that may not be the linked one');
+  await app.run('openAura()');
+  assert.deepEqual(app.calls, []);
+
+  // /api/aura/paired answers: the linked TV gets its button without waiting for a poll.
+  app.run(`state.target = state.sessions[0]`);
+  await app.run('loadLink()');
+  assert.equal(hidden(), false);
+  app.run(`state.target = state.sessions[1]; renderNowPlaying()`);
+  assert.equal(hidden(), true);
+});
+
+test('a launch error from before a new sign-in is not shown', async () => {
+  let finish;
+  const app = loadApp(({ url }) => url.endsWith('/api/launch')
+    ? new Promise(resolve => { finish = resolve; }) : null);
+  await new Promise(resolve => setImmediate(resolve));
+  app.run(`state.adbConfigured = true; state.target = state.sessions[0]; state.np = null; toast('')`);
+  const opening = app.run('openAura()');
+  await new Promise(resolve => setImmediate(resolve));
+  app.run(`authEpoch++; state.launching = false; state.launchError = 'old session'`);
+  finish({ ok: false, status: 503, text: async () => '{"detail":"too late"}' });
+  await opening;
+  assert.equal(app.run(`$('toast').textContent`), '');
+});
