@@ -77,6 +77,7 @@ tests/
   lyrics.test.js          Unit tests for LRC, enhanced LRC, TTML, Jellyfin cues, karaoke spans
   routing.test.js         Unit tests for host canonicalization, NAT matching, route selection
   test_cast_discovery.py  Pytest suite for Cast mDNS + static discovery and caching
+  test_web_cache.py       Pytest: the PWA files are served with Cache-Control: no-cache
 ```
 
 ---
