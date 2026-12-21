@@ -41,7 +41,19 @@ Parameters are passed as URL query strings, not JSON bodies.
   "trackTitle": "Vanessa",
   "trackArtist": "…",
   "queueIndex": 0,
-  "queue": [{ "id": "…", "title": "Vanessa", "artist": "…" }]
+  "queue": [{ "id": "…", "title": "Vanessa", "artist": "…" }],
+  "volume": {
+    "enabled": true,
+    "available": true,
+    "connected": true,
+    "entityId": "media_player.living_room_avr",
+    "name": "Living Room AVR",
+    "level": 0.42,
+    "muted": false,
+    "supportsSet": true,
+    "supportsStep": true,
+    "supportsMute": true
+  }
 }
 ```
 
@@ -55,6 +67,11 @@ Parameters are passed as URL query strings, not JSON bodies.
   what lets the remote mirror the lyrics view automatically when the TV switches to it.
 - `repeat`: `0` none, `1` one, `2` all. `queue` is capped at 300 entries; `queueIndex` is the
   player's real index and can point past the returned list.
+- `volume` is optional: older Aura builds omit it. It reports the Home Assistant receiver bridge's
+  public state and never includes the Home Assistant access token or server URL. `enabled` says
+  whether the bridge is configured; `available`/`connected` report the entity's reachability;
+  `entityId` and `name` identify it; `level` is `0..1` (or `null`); `muted` is the mute state;
+  `supportsSet`, `supportsStep` and `supportsMute` advertise which volume actions apply.
 
 ### `POST /navigate?screen=<name>&itemId=<id>`
 
@@ -76,11 +93,20 @@ Semantic playback commands — the Connect-style half. Actions:
 | `skip` | `index=<n>` | Jump within the queue |
 | `shuffle` | `on=true\|false` | Shuffle |
 | `repeat` | `mode=0\|1\|2` | Repeat mode (off / one / all) |
+| `volume_up` | — | Raise receiver volume by one step |
+| `volume_down` | — | Lower receiver volume by one step |
+| `volume_mute` | `muted=true\|false` (optional) | Set or toggle receiver mute |
+| `volume_set` | `level=<0..1>` or `percent=<0..100>` | Set receiver volume (`percent` wins if both; clamped) |
 
-Commands are posted onto Aura's main thread, so `204` means accepted, not yet applied; a
-missing or invalid numeric parameter is accepted and ignored downstream. Returns `400` for an
-unknown action or when no player is bound yet. There is intentionally no stop or volume action
-(the receiver owns volume to preserve Atmos passthrough).
+Commands are posted onto Aura's main thread, so `204` means accepted, not yet applied. For
+non-volume actions, a missing or invalid numeric parameter is accepted and ignored downstream,
+and `400` is returned for an unknown action or when no player is bound yet. The Home Assistant
+volume actions (`volume_up`, `volume_down`, `volume_mute`, `volume_set`) work without a bound
+player and are forwarded to the configured receiver entity rather than applied in-app, preserving
+Atmos passthrough; a missing or invalid `level`/`percent` returns `400`, as does an unknown action
+(including an unknown `volume_*` action). A valid volume action when the Home Assistant bridge is
+disabled or unconfigured returns `409 {"error":"ha_volume_disabled"}`. There is no mirror stop
+action.
 
 ### `POST /input?key=<key>`
 

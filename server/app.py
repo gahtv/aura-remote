@@ -720,6 +720,9 @@ class ControlRequest(BaseModel):
     index: Optional[int] = None
     on: Optional[bool] = None
     mode: Optional[int] = None
+    level: Optional[float] = None
+    percent: Optional[float] = None
+    muted: Optional[bool] = None
 
 
 class NavigateRequest(BaseModel):
@@ -785,8 +788,18 @@ def aura_control(req: ControlRequest):
         params["on"] = "true" if req.on else "false"
     if req.mode is not None:
         params["mode"] = str(req.mode)
+    if req.level is not None:
+        params["level"] = str(req.level)
+    if req.percent is not None:
+        params["percent"] = str(req.percent)
+    if req.muted is not None:
+        params["muted"] = "true" if req.muted else "false"
     try:
         _aura_request(f"/control?{urllib.parse.urlencode(params)}", method="POST").read()
+    except urllib.error.HTTPError as exc:
+        if exc.code in (400, 401, 409):
+            raise HTTPException(exc.code, f"Aura returned {exc.code}") from exc
+        raise HTTPException(502, f"Aura returned {exc.code}") from exc
     except HTTPException:
         raise
     except Exception as exc:  # noqa: BLE001

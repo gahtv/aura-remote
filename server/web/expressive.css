@@ -180,10 +180,12 @@ main { width: 100%; max-width: 1120px; margin: 0 auto; padding: 28px 20px calc(1
   #view-now { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start; }
   #view-now > .view-heading, #pairBox, #autoRow { grid-column: 1 / -1; }
   #view-now > .view-heading { margin-bottom: 4px; }
-  #np { grid-column: 1; width: 100%; max-width: 520px; }
+  #np, #volumeCard { grid-column: 1; width: 100%; max-width: 520px; }
+  #volumeCard { margin-top: 0; }
   #lyricsBox { grid-column: 2; grid-row: 2 / span 2; margin-top: 0; }
   #view-now:has(#pairBox:not(.hidden)) #lyricsBox { grid-row: 3 / span 2; }
-  #view-now:has(#lyricsBox.hidden) #np { grid-column: 1 / -1; justify-self: center; }
+  #view-now:has(#lyricsBox.hidden) #np,
+  #view-now:has(#lyricsBox.hidden) #volumeCard { grid-column: 1 / -1; justify-self: center; }
   #autoRow { margin-top: 0; }
   .lyrics { max-height: 560px; }
   .sheet { align-items: center; padding: 32px; }
