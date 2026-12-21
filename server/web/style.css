@@ -252,10 +252,10 @@ main { padding: 16px 16px 96px; flex: 1; }
 #volumeCard { margin-top: 12px; padding: 12px 14px; }
 .vol-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
 .vol-name { font-size: 13px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.vol-val { text-align: right; min-width: 44px; }
+.time.vol-val { text-align: right; min-width: 44px; }
 .vol-controls { display: flex; align-items: center; gap: 6px; }
-.vol-btn { width: 40px; height: 40px; flex: 0 0 auto; }
-.vol-btn svg { width: 20px; height: 20px; }
+.tbtn.vol-btn { width: 40px; height: 40px; flex: 0 0 auto; }
+.tbtn.vol-btn svg { width: 20px; height: 20px; }
 #volSlider { flex: 1; accent-color: var(--amber); height: 22px; min-width: 0; }
 
 #autoRow { margin: 14px 2px 0; font-size: 13px; color: var(--dim); }

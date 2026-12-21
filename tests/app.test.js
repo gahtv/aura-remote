@@ -10,14 +10,17 @@ const web = path.join(__dirname, '..', 'server', 'web');
 
 function element() {
   const classes = new Set();
+  const attributes = {};
   return {
     classList: {
       add: c => classes.add(c), remove: c => classes.delete(c),
       toggle: (c, on) => ((on ?? !classes.has(c)) ? classes.add(c) : classes.delete(c)),
       contains: c => classes.has(c),
     },
-    addEventListener() {}, setAttribute() {}, scrollIntoView() {},
-    removeAttribute(name) { delete this[name]; },
+    addEventListener() {}, scrollIntoView() {},
+    setAttribute(name, value) { attributes[name] = String(value); },
+    getAttribute(name) { return Object.prototype.hasOwnProperty.call(attributes, name) ? attributes[name] : null; },
+    removeAttribute(name) { delete this[name]; delete attributes[name]; },
     querySelector: () => null, querySelectorAll: () => [],
     children: [], dataset: {}, style: {}, textContent: '', innerHTML: '', value: '',
   };
@@ -106,6 +109,37 @@ function loadApp(intercept = () => null, saved = {}, options = {}) {
     select: key => { run(`state.target = state.sessions.find(s => s.key === '${key}'); state.np = { duration: 200 };`); calls.length = 0; },
     bridgeCalls: () => calls.filter(c => c.url.startsWith('http://bridge/api/aura/')),
     jellyfinCalls: () => calls.filter(c => c.url.startsWith('http://jf/')),
+  };
+}
+
+function timerApp(intercept = () => null) {
+  let nextTimer = 0;
+  const timers = new Map();
+  const app = loadApp(intercept, {}, {
+    setTimeout: (fn, ms) => { const id = ++nextTimer; timers.set(id, { fn, ms }); return id; },
+    clearTimeout: id => { timers.delete(id); },
+  });
+  app.timers = timers;
+  return app;
+}
+
+function mirrorState(volume) {
+  return { deviceName: 'Living Room TV', queue: [], queueIndex: 0, volume };
+}
+
+function receiverVolume(overrides = {}) {
+  return {
+    enabled: true,
+    available: true,
+    connected: true,
+    entityId: 'media_player.aura_dummy_avr',
+    name: 'Aura Dummy AVR',
+    level: 0.42,
+    muted: false,
+    supportsSet: true,
+    supportsStep: true,
+    supportsMute: true,
+    ...overrides,
   };
 }
 
@@ -818,7 +852,9 @@ test('Home Assistant volume card renders from mirror state and sends volume cont
   await app.run(`volumeToggleMute()`);
   assert.equal(app.run(`$('volValue').textContent`), 'Muted');
   app.run(`volumeSetPercent(65, { immediate: true })`);
-  assert.equal(app.run(`$('volValue').textContent`), '65%');
+  // volume_set moves the level but leaves the reported mute state alone.
+  assert.equal(app.run(`$('volValue').textContent`), 'Muted');
+  assert.equal(app.run(`$('volSlider').value`), '65');
 
   const controls = app.calls
     .filter(c => c.url.endsWith('/api/aura/control'))
@@ -833,22 +869,11 @@ test('Home Assistant volume card renders from mirror state and sends volume cont
 
 test('step-only Home Assistant volume hides slider while disabled or non-linked targets hide the card', async () => {
   const app = loadApp();
-  app.respondWith('/api/aura/state', {
-    deviceName: 'Living Room TV',
-    queue: [],
-    queueIndex: 0,
-    volume: {
-      enabled: true,
-      available: true,
-      entityId: 'media_player.step_tv',
-      name: 'Step TV',
-      level: null,
-      muted: false,
-      supportsSet: false,
-      supportsStep: true,
-      supportsMute: false,
-    },
+  const stepVolume = receiverVolume({
+    entityId: 'media_player.step_tv', name: 'Step TV', level: null,
+    supportsSet: false, supportsMute: false,
   });
+  app.respondWith('/api/aura/state', mirrorState(stepVolume));
 
   await app.run(`pollMirror()`);
   assert.equal(app.run(`$('volumeCard').classList.contains('hidden')`), false);
@@ -861,13 +886,12 @@ test('step-only Home Assistant volume hides slider while disabled or non-linked 
   assert.equal(app.run(`$('volumeCard').classList.contains('hidden')`), true);
 
   // Disabled HA volume also hides the card on the linked TV.
-  app.run(`state.target = { kind: 'aura', session: { DeviceName: 'Living Room TV', RemoteEndPoint: '192.168.1.50' } };`);
-  app.respondWith('/api/aura/state', {
-    deviceName: 'Living Room TV',
-    queue: [],
-    queueIndex: 0,
-    volume: { enabled: false },
-  });
+  app.select('aura:s1');
+  app.respondWith('/api/aura/state', mirrorState(stepVolume));
+  await app.run(`pollMirror()`);
+  assert.equal(app.run(`$('volumeCard').classList.contains('hidden')`), false);
+
+  app.respondWith('/api/aura/state', mirrorState({ enabled: false }));
   await app.run(`pollMirror()`);
   assert.equal(app.run(`$('volumeCard').classList.contains('hidden')`), true);
 });
@@ -909,4 +933,221 @@ test('switching to an idle unlinked TV or Cast target hides the receiver volume 
   // Even if state.volume is still populated, idle renderNowPlaying hides the card on an idle Cast target.
   app.run(`state.castTargets = [{ kind: 'cast', key: 'cast:Kitchen', label: 'Kitchen' }]; state.target = state.castTargets[0]; state.np = null; renderNowPlaying()`);
   assert.equal(app.run(`$('volumeCard').classList.contains('hidden')`), true);
+});
+
+test('pollMirror keeps optimistic volume while dragging or a debounce timer is pending', async () => {
+  const app = loadApp();
+  app.select('aura:s1');
+  app.respondWith('/api/aura/state', mirrorState(receiverVolume({ level: 0.42 })));
+  await app.run('pollMirror()');
+  assert.equal(app.run(`$('volValue').textContent`), '42%');
+
+  // Dragging: the slider follows the finger and the poll must not yank it back.
+  app.run(`state.volDragging = true; $('volSlider').value = '70'; volumeSetPercent(70)`);
+  assert.notEqual(app.run('state.volTimer'), null);
+  await app.run('pollMirror()');
+  assert.equal(app.run('state.volume.level'), 0.7);
+  assert.equal(app.run(`$('volValue').textContent`), '70%');
+  assert.equal(app.run(`$('volSlider').value`), '70');
+
+  // Released, but the debounce timer is still pending.
+  app.run(`state.volDragging = false; volumeSetPercent(64)`);
+  await app.run('pollMirror()');
+  assert.equal(app.run('state.volume.level'), 0.64);
+  assert.equal(app.run(`$('volValue').textContent`), '64%');
+  assert.equal(app.run(`$('volSlider').value`), '64');
+
+  // Once the hold is gone, the next snapshot is authoritative again.
+  app.run(`state.volTimer = null; state.volDragging = false; state.volPendingUntil = 0`);
+  await app.run('pollMirror()');
+  assert.equal(app.run('state.volume.level'), 0.42);
+  assert.equal(app.run(`$('volValue').textContent`), '42%');
+});
+
+test('a 401 pairing loss hides the volume card and cancels pending volume state', async () => {
+  let pairLost = false;
+  const app = timerApp(({ url }) => {
+    if (pairLost && url.includes('/api/aura/state')) {
+      return { ok: false, status: 401, text: async () => 'pairing required' };
+    }
+    return null;
+  });
+  app.select('aura:s1');
+  app.respondWith('/api/aura/state', mirrorState(receiverVolume()));
+  await app.run('pollMirror()');
+  assert.equal(app.run(`$('volumeCard').classList.contains('hidden')`), false);
+
+  app.run(`state.volDragging = true; volumeSetPercent(80)`);
+  const timer = app.run('state.volTimer');
+  assert.ok(app.timers.has(timer));
+
+  pairLost = true;
+  await app.run('pollMirror()');
+  assert.equal(app.run('state.unpaired'), true);
+  assert.equal(app.run('state.volume'), null);
+  assert.equal(app.run('state.volTimer'), null);
+  assert.equal(app.run('state.volDragging'), false);
+  assert.equal(app.run('state.volPendingUntil'), 0);
+  assert.equal(app.timers.has(timer), false);
+  assert.equal(app.run(`$('volumeCard').classList.contains('hidden')`), true);
+});
+
+test('a failed volume control shows an error and rolls back optimistic mute', async () => {
+  const app = loadApp();
+  app.select('aura:s1');
+  app.respondWith('/api/aura/state', mirrorState(receiverVolume({ muted: false })));
+  await app.run('pollMirror()');
+  assert.equal(app.run(`$('volValue').textContent`), '42%');
+  app.failControl();
+  const stateCallsBefore = app.calls.filter(c => c.url.includes('/api/aura/state')).length;
+
+  await app.run('volumeToggleMute()');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(app.run(`$('toast').textContent`), 'Volume control failed');
+  assert.equal(app.run('state.volume.muted'), false);
+  assert.equal(app.run(`$('volValue').textContent`), '42%');
+  assert.equal(app.run(`$('btnVolMute').classList.contains('on')`), false);
+  assert.equal(app.run(`$('btnVolMute').getAttribute('aria-pressed')`), 'false');
+  assert.ok(app.calls.filter(c => c.url.includes('/api/aura/state')).length > stateCallsBefore);
+});
+
+test('failed volume step and slider set report errors and restore the prior level', async () => {
+  const app = loadApp();
+  app.select('aura:s1');
+  app.respondWith('/api/aura/state', mirrorState(receiverVolume({ level: 0.42 })));
+  await app.run('pollMirror()');
+  app.failControl();
+
+  await app.run('volumeStep(1)');
+  assert.equal(app.run(`$('toast').textContent`), 'Volume control failed');
+  assert.equal(app.run('state.volume.level'), 0.42);
+
+  app.run(`$('toast').textContent = ''`);
+  app.run('volumeSetPercent(80, { immediate: true })');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(app.run(`$('toast').textContent`), 'Volume control failed');
+  assert.equal(app.run('state.volume.level'), 0.42);
+  assert.equal(app.run(`$('volValue').textContent`), '42%');
+  assert.equal(app.run(`$('volSlider').value`), '42');
+});
+
+test('mute button label and pressed state follow the reported mute state', async () => {
+  const app = loadApp();
+  app.select('aura:s1');
+  app.respondWith('/api/aura/state', mirrorState(receiverVolume({ muted: false })));
+  await app.run('pollMirror()');
+  const check = (label, pressed) => {
+    assert.equal(app.run(`$('btnVolMute').title`), label);
+    assert.equal(app.run(`$('btnVolMute').getAttribute('aria-label')`), label);
+    assert.equal(app.run(`$('btnVolMute').getAttribute('aria-pressed')`), pressed);
+  };
+  check('Mute', 'false');
+
+  app.respondWith('/api/aura/state', mirrorState(receiverVolume({ muted: true })));
+  await app.run('pollMirror()');
+  check('Unmute', 'true');
+});
+
+test('changing volume does not optimistically unmute', async () => {
+  const app = loadApp();
+  app.select('aura:s1');
+  app.respondWith('/api/aura/state', mirrorState(receiverVolume({ muted: true, level: 0.42 })));
+  await app.run('pollMirror()');
+  assert.equal(app.run(`$('volValue').textContent`), 'Muted');
+
+  app.run('volumeSetPercent(65, { immediate: true })');
+  assert.equal(app.run('state.volume.muted'), true);
+  assert.equal(app.run('state.volume.level'), 0.65);
+  assert.equal(app.run(`$('volValue').textContent`), 'Muted');
+  assert.equal(app.run(`$('btnVolMute').classList.contains('on')`), true);
+  assert.equal(app.run(`$('volSlider').value`), '65');
+  const controls = app.calls
+    .filter(c => c.url.endsWith('/api/aura/control'))
+    .map(c => JSON.parse(c.body));
+  assert.deepEqual(controls, [{ action: 'volume_set', level: 0.65 }]);
+});
+
+test('selectTarget cancels a pending volume debounce timer', async () => {
+  const app = timerApp();
+  app.select('aura:s1');
+  app.respondWith('/api/aura/state', mirrorState(receiverVolume()));
+  await app.run('pollMirror()');
+  app.run(`state.volDragging = true; volumeSetPercent(50)`);
+  const timer = app.run('state.volTimer');
+  assert.ok(app.timers.has(timer));
+
+  app.run(`selectTarget('aura:s1')`);
+  assert.equal(app.run('state.volTimer'), null);
+  assert.equal(app.run('state.volDragging'), false);
+  assert.equal(app.run('state.volume'), null);
+  assert.equal(app.timers.has(timer), false);
+});
+
+test('logout cancels a pending volume debounce timer', async () => {
+  const app = timerApp();
+  app.select('aura:s1');
+  app.respondWith('/api/aura/state', mirrorState(receiverVolume()));
+  await app.run('pollMirror()');
+  app.run(`state.volDragging = true; volumeSetPercent(50)`);
+  const timer = app.run('state.volTimer');
+  assert.ok(app.timers.has(timer));
+
+  await app.run('logout()');
+  assert.equal(app.run('state.volTimer'), null);
+  assert.equal(app.run('state.volDragging'), false);
+  assert.equal(app.run('state.volume'), null);
+  assert.equal(app.timers.has(timer), false);
+  assert.equal(app.run(`$('volumeCard').classList.contains('hidden')`), true);
+});
+
+test('volumeToggleMute cancels a pending volume debounce timer without freezing future polls', async () => {
+  const app = timerApp();
+  app.select('aura:s1');
+  app.respondWith('/api/aura/state', mirrorState(receiverVolume({ level: 0.42, muted: false })));
+  await app.run('pollMirror()');
+
+  app.run('volumeSetPercent(60)');
+  const timer = app.run('state.volTimer');
+  assert.ok(app.timers.has(timer));
+
+  await app.run('volumeToggleMute()');
+  assert.equal(app.run('state.volTimer'), null);
+  assert.equal(app.timers.has(timer), false);
+
+  app.run('state.volPendingUntil = 0');
+  app.respondWith('/api/aura/state', mirrorState(receiverVolume({ level: 0.77, muted: true })));
+  await app.run('pollMirror()');
+  assert.equal(app.run('state.volume.level'), 0.77);
+  assert.equal(app.run('state.volume.muted'), true);
+  assert.equal(app.run(`$('volValue').textContent`), 'Muted');
+});
+
+test('volumeStep does not hold the stale level against the post-step poll', async () => {
+  const app = loadApp();
+  app.select('aura:s1');
+  app.respondWith('/api/aura/state', mirrorState(receiverVolume({ level: 0.42 })));
+  await app.run('pollMirror()');
+
+  await app.run('volumeStep(1)');
+  assert.equal(app.run('state.volPendingUntil'), 0);
+
+  app.respondWith('/api/aura/state', mirrorState(receiverVolume({ level: 0.45 })));
+  await app.run('pollMirror()');
+  assert.equal(app.run('state.volume.level'), 0.45);
+  assert.equal(app.run(`$('volValue').textContent`), '45%');
+  assert.equal(app.run(`$('volSlider').value`), '45');
+});
+
+test('a superseded failed volume request does not show a stale error toast', async () => {
+  const app = loadApp();
+  app.select('aura:s1');
+  app.respondWith('/api/aura/state', mirrorState(receiverVolume({ level: 0.42 })));
+  await app.run('pollMirror()');
+
+  const staleSeq = app.run('state.volSeq');
+  app.run('state.volSeq++');
+  app.run(`$('toast').textContent = ''`);
+  app.run(`volumeControlFailed(${staleSeq}, { enabled: true, level: 0.1 })`);
+  assert.equal(app.run(`$('toast').textContent`), '');
+  assert.equal(app.run('state.volume.level'), 0.42);
 });

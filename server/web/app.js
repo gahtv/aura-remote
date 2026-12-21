@@ -10,6 +10,7 @@
 const CLIENT = 'Aura Remote';
 const VERSION = '0.3.0';
 const POLL_MS = 2000;
+const VOL_SETTLE_MS = 1500;
 const ATMOS_TTL_MS = 24 * 60 * 60 * 1000;
 const TV_HINT = /streamer|android tv|shield|\btv\b/i;
 
@@ -53,6 +54,8 @@ const state = {
   volume: null,
   volDragging: false,
   volTimer: null,
+  volPendingUntil: 0,
+  volSeq: 0,
   // The one TV the bridge's mirror link reaches: AURA_LINK and its /state name.
   link: { address: '', deviceName: '', ownEndpoint: '' },
   unpaired: false,
@@ -310,10 +313,7 @@ async function logout() {
   store.set('bridgeLogoutPending', true);
   clearInterval(state.timer);
   clearInterval(state.mirrorTimer);
-  clearTimeout(state.volTimer);
-  state.volTimer = null;
-  state.volDragging = false;
-  state.volume = null;
+  clearVolumeState();
   renderVolume();
   setLyricsVisible(false);
   $('main').classList.add('hidden');
@@ -444,10 +444,7 @@ async function refreshTargets() {
 function clearTargetView() {
   state.np = null;
   state.aura = null;
-  clearTimeout(state.volTimer);
-  state.volTimer = null;
-  state.volDragging = false;
-  state.volume = null;
+  clearVolumeState();
   state.queue = [];
   state.queueIndex = 0;
   state.queueSig = '';
@@ -622,24 +619,75 @@ function renderNowPlaying() {
 
 /* ---------------- Home Assistant AVR/TV volume ---------------- */
 
+// A polled snapshot can arrive before Aura has applied a volume command, so
+// keep local level/muted during dragging and for a short settle window after
+// each mutation.
+function volumeHoldActive() {
+  return state.volDragging
+    || state.volTimer !== null
+    || Date.now() < state.volPendingUntil;
+}
+
+function beginVolumeHold() {
+  clearTimeout(state.volTimer);
+  state.volTimer = null;
+  state.volSeq++;
+  state.volPendingUntil = Date.now() + VOL_SETTLE_MS;
+  return state.volSeq;
+}
+
+function settleVolumeHold(seq) {
+  if (seq !== state.volSeq) return;
+  state.volPendingUntil = Math.max(state.volPendingUntil, Date.now() + VOL_SETTLE_MS);
+}
+
+function clearVolumeState() {
+  clearTimeout(state.volTimer);
+  state.volTimer = null;
+  state.volDragging = false;
+  state.volPendingUntil = 0;
+  state.volSeq++;
+  state.volume = null;
+}
+
+function volumeControlFailed(seq, restore = null) {
+  if (!state.token || seq !== state.volSeq) return;
+  clearTimeout(state.volTimer);
+  state.volTimer = null;
+  state.volPendingUntil = 0;
+  state.volSeq++;
+  if (restore) state.volume = restore;
+  renderVolume();
+  toast(tr('Volume control failed'));
+  pollMirror();
+}
+
+// Keep optimistic level/muted over a stale poll, but always accept a missing
+// or disabled volume block so the card still hides when the bridge turns off.
+function mergeVolume(snapshot, keepOptimistic) {
+  if (!snapshot || snapshot.enabled === false) return snapshot || null;
+  if (!keepOptimistic || !state.volume) return snapshot;
+  return { ...snapshot, level: state.volume.level, muted: state.volume.muted };
+}
+
 function renderVolume() {
   const card = $('volumeCard');
   if (!card) return;
   const v = state.volume;
-  const show = Boolean(linkReachesTarget() && v && v.enabled);
+  const show = Boolean(!state.unpaired && linkReachesTarget() && v && v.enabled);
   card.classList.toggle('hidden', !show);
   if (!show) return;
 
-  $('volName').textContent = v.name || v.entityId || 'Receiver';
+  $('volName').textContent = v.name || v.entityId || tr('Receiver');
   const available = v.available !== false;
   const muted = Boolean(v.muted);
   const pct = typeof v.level === 'number' && Number.isFinite(v.level)
     ? Math.round(Math.max(0, Math.min(1, v.level)) * 100)
     : null;
   $('volValue').textContent = !available
-    ? 'Offline'
+    ? tr('Offline')
     : muted
-      ? 'Muted'
+      ? tr('Muted')
       : pct !== null
         ? `${pct}%`
         : '—';
@@ -648,6 +696,10 @@ function renderVolume() {
   muteBtn.classList.toggle('hidden', !v.supportsMute);
   muteBtn.disabled = !available || !v.supportsMute;
   muteBtn.classList.toggle('on', muted);
+  const muteLabel = muted ? tr('Unmute') : tr('Mute');
+  muteBtn.title = muteLabel;
+  muteBtn.setAttribute('aria-label', muteLabel);
+  muteBtn.setAttribute('aria-pressed', String(muted));
   const muteIcon = $('volMuteIcon');
   if (muteIcon) {
     muteIcon.innerHTML = `<path d="${muted ? MS_ICONS.volume_off : MS_ICONS.volume_up}"/>`;
@@ -667,26 +719,47 @@ function renderVolume() {
 
 async function volumeStep(direction) {
   if (!state.volume?.enabled) return;
-  await controlAura(direction > 0 ? 'volume_up' : 'volume_down');
+  clearTimeout(state.volTimer);
+  state.volTimer = null;
+  state.volPendingUntil = 0;
+  const seq = ++state.volSeq;
+  if (!await controlAura(direction > 0 ? 'volume_up' : 'volume_down')) {
+    volumeControlFailed(seq);
+  }
 }
 
 async function volumeToggleMute() {
   if (!state.volume?.enabled || !state.volume.supportsMute) return;
-  state.volume = { ...state.volume, muted: !state.volume.muted };
+  const prev = state.volume;
+  const seq = beginVolumeHold();
+  state.volume = { ...prev, muted: !prev.muted };
   renderVolume();
-  await controlAura('volume_mute');
+  if (!await controlAura('volume_mute')) {
+    volumeControlFailed(seq, prev);
+    return;
+  }
+  settleVolumeHold(seq);
 }
 
 function volumeSetPercent(rawPercent, { immediate = false } = {}) {
   if (!state.volume?.enabled || !state.volume.supportsSet) return;
   const pct = Math.max(0, Math.min(100, Math.round(Number(rawPercent) || 0)));
   const level = pct / 100;
-  state.volume = { ...state.volume, level, muted: false };
-  $('volValue').textContent = `${pct}%`;
+  const prev = state.volume;
+  const seq = beginVolumeHold();
+  // Slider moves the level only: Aura/HA volume_set does not clear mute.
+  state.volume = { ...prev, level };
+  renderVolume();
   clearTimeout(state.volTimer);
-  const send = () => {
+  state.volTimer = null;
+  const send = async () => {
+    if (state.volSeq !== seq) return;
     state.volTimer = null;
-    controlAura('volume_set', { level });
+    if (!await controlAura('volume_set', { level })) {
+      volumeControlFailed(seq, prev);
+      return;
+    }
+    settleVolumeHold(seq);
   };
   if (immediate) send();
   else state.volTimer = setTimeout(send, 80);
@@ -1327,8 +1400,15 @@ async function sendKey(key) {
 async function pollMirror() {
   if (document.hidden || !state.token) return;
   try {
+    const volSeq = state.volSeq;
     const res = await bridgeFetch(`/api/aura/state`);
-    if (res.status === 401) { state.unpaired = true; renderPair(); return; }
+    if (res.status === 401) {
+      state.unpaired = true;
+      clearVolumeState();
+      renderVolume();
+      renderPair();
+      return;
+    }
     if (!res.ok) throw new Error('Aura mirror link unreachable');
     const snapshot = await res.json();
     if (state.unpaired) { state.unpaired = false; renderPair(); }
@@ -1341,7 +1421,8 @@ async function pollMirror() {
     // Until the picker has found the remembered TV, the snapshot may be another TV's.
     if (!state.target && store.get('targetKey')) return;
     state.aura = snapshot;
-    state.volume = snapshot.volume || null;
+    state.volume = mergeVolume(snapshot.volume || null,
+      volSeq !== state.volSeq || volumeHoldActive());
     state.queue = snapshot.queue || [];
     state.queueIndex = snapshot.queueIndex || 0;
     renderQueue();
