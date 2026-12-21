@@ -1179,9 +1179,12 @@ async function toggleFavoritePlaylist(button) {
   if (!playlist || button.disabled) return;
   const favorite = !playlist.UserData?.IsFavorite;
   button.disabled = true;
+  const epoch = authEpoch;
   const res = await api(`/Users/${state.userId}/FavoriteItems/${playlist.Id}`, { method: favorite ? 'POST' : 'DELETE' })
     .catch(() => null);
   button.disabled = false;
+  // Signed out meanwhile: no toast, and no reload without credentials.
+  if (epoch !== authEpoch) return;
   if (!res?.ok) { toast(tr("Couldn't change the favorite")); return; }
   playlist.UserData = { ...playlist.UserData, IsFavorite: favorite };
   button.innerHTML = favoriteLabel(playlist);
