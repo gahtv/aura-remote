@@ -767,6 +767,15 @@ test('the heart forgets its playlist when the sheet closes or shows something el
   }
 });
 
+test('sign-out closes the playlist sheet and forgets its playlist', async () => {
+  const app = loadApp();
+  app.run(`renderPlaylistSheet({ Id: 'p1', Name: 'Mix', Type: 'Playlist' }, [])`);
+  assert.equal(app.run(`$('detailSheet').classList.contains('hidden')`), false);
+  await app.run('logout()');
+  assert.equal(app.run(`$('detailSheet').classList.contains('hidden')`), true);
+  assert.equal(app.run(`state.sheetPlaylist`), null);
+});
+
 test('a translation with quotes cannot break the heart\'s markup', async () => {
   const app = loadApp();
   app.run(`tr = text => text === 'Add to favorites' ? 'Ajouter aux "favoris" <3' : text`);
