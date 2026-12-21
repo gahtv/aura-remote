@@ -78,6 +78,7 @@ tests/
   routing.test.js         Unit tests for host canonicalization, NAT matching, route selection
   test_cast_discovery.py  Pytest suite for Cast mDNS + static discovery and caching
   test_smart_playlists.py Pytest suite for smart-playlist owner isolation and pairing persistence
+  test_web_cache.py       Pytest: the PWA files are served with Cache-Control: no-cache
 ```
 
 ---

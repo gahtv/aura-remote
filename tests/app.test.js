@@ -31,6 +31,7 @@ function deferred() {
 
 function loadApp(intercept = () => null, saved = {}, options = {}) {
   const calls = [];
+  const listeners = {};
   const elements = new Map();
   const storage = new Map(Object.entries(saved).map(([key, value]) => [key, JSON.stringify(value)]));
   const timeouts = [];
@@ -75,7 +76,7 @@ function loadApp(intercept = () => null, saved = {}, options = {}) {
       hidden: false,
       getElementById: id => { if (!elements.has(id)) elements.set(id, element()); return elements.get(id); },
       querySelectorAll: () => [],
-      addEventListener() {},
+      addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
     },
   };
   sandbox.globalThis = sandbox;
@@ -103,6 +104,8 @@ function loadApp(intercept = () => null, saved = {}, options = {}) {
     failControl: () => { controlFails = true; },
     failPaired: on => { pairedFails = on; },
     respondWith: (urlPart, body) => { bodies[urlPart] = body; },
+    // Sends a click on `target` to the page's document-level handlers.
+    click: target => (listeners.click || []).forEach(fn => fn({ target })),
     select: key => { run(`state.target = state.sessions.find(s => s.key === '${key}'); state.np = { duration: 200 };`); calls.length = 0; },
     bridgeCalls: () => calls.filter(c => c.url.startsWith('http://bridge/api/aura/')),
     jellyfinCalls: () => calls.filter(c => c.url.startsWith('http://jf/')),
@@ -625,6 +628,237 @@ test('smart playlists stand between the favorites and the rest', () => {
   assert.deepEqual([...html.matchAll(/data-playlist="([^"]+)"/g)].map(m => m[1]), ['f', 'smart:a', 'o']);
 });
 
+// The button a test can click: built from the markup the page rendered, so a
+// missing or renamed attribute fails here rather than passing on a stub.
+function renderedButton(html, attribute) {
+  const markup = html.match(new RegExp(`<button[^>]*\\s${attribute}(?=[\\s>])[^>]*>([\\s\\S]*?)</button>`));
+  assert.ok(markup, `no ${attribute} button in ${html}`);
+  const button = {
+    disabled: false,
+    title: markup[0].match(/title="([^"]*)"/)?.[1] ?? '',
+    innerHTML: markup[1],
+    dataset: {},
+    closest: selector => (selector === `[${attribute}]` ? button : null),
+  };
+  return button;
+}
+
+const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(done => setImmediate(done)); };
+
+// The markup of one playlist card, up to the next card.
+const playlistCard = (html, id) => html.match(new RegExp(`data-playlist="${id}">(?:(?!data-playlist=)[\\s\\S])*`))?.[0] ?? '';
+
+const playlistJson = items => ({ ok: true, status: 200, json: async () => ({ Items: items }), text: async () => '' });
+
+test('favorite playlists come first, then the rest by name, also after one is un-marked', async () => {
+  // As Jellyfin 10.11 stores them: Rock was a favorite and was un-marked
+  // (IsFavorite false saved), Ambient was never touched (no saved flag).
+  const jazz = { Id: 'jazz', Name: 'Jazz', UserData: { IsFavorite: true } };
+  const rock = { Id: 'rock', Name: 'Rock', UserData: { IsFavorite: false } };
+  const ambient = { Id: 'ambient', Name: 'Ambient', UserData: {} };
+  const app = loadApp(({ url }) => (url.includes('IncludeItemTypes=Playlist')
+    ? playlistJson(url.includes('Filters=IsFavorite') ? [jazz] : [ambient, jazz, rock])
+    : null), { lib: 'playlists' });
+  await app.run(`loadLibrary()`);
+
+  const order = [...app.run(`$('libraryBody').innerHTML`).matchAll(/data-playlist="([^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual(order, ['jazz', 'ambient', 'rock']);
+  const grid = app.run(`$('libraryBody').innerHTML`);
+  assert.match(playlistCard(grid, 'jazz'), /class="fav"/);
+  for (const id of ['ambient', 'rock']) {
+    assert.ok(playlistCard(grid, id), id);
+    assert.doesNotMatch(playlistCard(grid, id), /class="fav"/, id);
+  }
+  const requests = app.jellyfinCalls().map(c => new URL(c.url).searchParams);
+  assert.equal(requests.length, 2);
+  for (const params of requests) {
+    assert.equal(params.get('SortBy'), 'SortName');
+    assert.equal(params.get('SortOrder'), null);
+  }
+  assert.deepEqual(requests.map(params => params.get('Filters')).sort(), ['IsFavorite', null].sort());
+});
+
+test('the favorites-first list keeps the 200-playlist limit', async () => {
+  const all = Array.from({ length: 200 }, (_, i) => ({ Id: `p${String(i).padStart(3, '0')}`, Name: `P${i}` }));
+  const zed = { Id: 'zed', Name: 'Zed', UserData: { IsFavorite: true } };
+  const app = loadApp(({ url }) => (url.includes('IncludeItemTypes=Playlist')
+    ? playlistJson(url.includes('Filters=IsFavorite') ? [zed] : all)
+    : null), { lib: 'playlists' });
+  await app.run(`loadLibrary()`);
+  const order = [...app.run(`$('libraryBody').innerHTML`).matchAll(/data-playlist="([^"]+)"/g)].map(m => m[1]);
+  assert.equal(order.length, 200);
+  assert.deepEqual(order.slice(0, 2), ['zed', 'p000']);
+  assert.equal(order.at(-1), 'p198');
+});
+
+test('a library load that finishes late cannot replace a newer one', async () => {
+  for (const answer of [playlistJson([{ Id: 'old', Name: 'Old' }]), Promise.reject(new TypeError('Failed to fetch'))]) {
+    answer.catch?.(() => {});
+    const first = deferred();
+    let calls = 0;
+    const app = loadApp(({ url }) => (url.includes('IncludeItemTypes=MusicAlbum')
+      ? (++calls === 1 ? first.promise : playlistJson([{ Id: 'new', Name: 'New' }]))
+      : null), { lib: 'albums' });
+    const stale = app.run(`loadLibrary()`);
+    await app.run(`loadLibrary()`);
+    first.resolve(answer);
+    await stale;
+    const html = app.run(`$('libraryBody').innerHTML`);
+    assert.match(html, /data-album="new"/);
+    assert.doesNotMatch(html, /data-album="old"|Library unavailable/);
+  }
+});
+
+test('the Playlists tab says the library is unavailable when either request fails', async () => {
+  for (const failing of ['Filters=IsFavorite', 'all']) {
+    for (const failure of [
+      () => ({ ok: false, status: 500, json: async () => ({}), text: async () => '' }),
+      () => { throw new TypeError('Failed to fetch'); },
+    ]) {
+      const app = loadApp(({ url }) => {
+        if (!url.includes('IncludeItemTypes=Playlist')) return null;
+        const favorites = url.includes('Filters=IsFavorite');
+        if ((failing === 'all') !== favorites) return failure();
+        return playlistJson([{ Id: 'p1', Name: 'Mix', UserData: { IsFavorite: true } }]);
+      }, { lib: 'playlists' });
+      await app.run(`loadLibrary()`);
+      assert.equal(app.run(`$('libraryBody').innerHTML`), '<div class="muted small">Library unavailable.</div>', failing);
+    }
+  }
+});
+
+test('the heart in the playlist sheet marks and unmarks the playlist', async () => {
+  let pending = null;
+  const app = loadApp(({ url }) => (url.includes('/FavoriteItems/p1') && pending ? pending.promise : null), { lib: 'albums' });
+  app.respondWith('/Playlists/p1/Items', { Items: [] });
+  app.respondWith('/Items/p1', { Id: 'p1', Name: 'Mix', Type: 'Playlist', UserData: { IsFavorite: false } });
+  await app.run(`openPlaylist('p1')`);
+  const heart = renderedButton(app.run(`$('sheetActions').innerHTML`), 'data-favorite');
+  assert.equal(heart.title, 'Add to favorites');
+  assert.match(heart.innerHTML, /Add to favorites/);
+
+  pending = deferred();
+  app.click(heart);
+  assert.equal(heart.disabled, true);
+  app.click(heart);   // a second tap while the first is on its way is ignored
+  pending.resolve({ ok: true, status: 200, json: async () => ({ IsFavorite: true }), text: async () => '' });
+  pending = null;
+  await settle();
+  assert.equal(heart.disabled, false);
+  assert.equal(heart.title, 'Remove from favorites');
+  assert.match(heart.innerHTML, /class="ic fav"[\s\S]*Remove from favorites/);
+
+  app.click(heart);
+  await settle();
+  assert.equal(heart.title, 'Add to favorites');
+  assert.match(heart.innerHTML, /Add to favorites/);
+  assert.deepEqual(app.jellyfinCalls().filter(c => c.url.includes('/FavoriteItems/p1')).map(c => c.method), ['POST', 'DELETE']);
+
+  // A smart playlist borrows the id of its cover; it must not be marked.
+  app.run(`renderPlaylistSheet({ Id: 'cover', Name: 'Smart' }, [])`);
+  assert.doesNotMatch(app.run(`$('sheetActions').innerHTML`), /data-favorite/);
+});
+
+test('a failed favorite change says so and leaves the heart usable', async () => {
+  for (const failure of [
+    () => { throw new TypeError('Failed to fetch'); },
+    () => ({ ok: false, status: 401, json: async () => ({}), text: async () => '' }),
+    () => ({ ok: false, status: 500, json: async () => ({}), text: async () => '' }),
+  ]) {
+    const app = loadApp(({ url }) => (url.includes('/FavoriteItems/') ? failure() : null), { lib: 'playlists' });
+    app.respondWith('/Playlists/p1/Items', { Items: [] });
+    app.respondWith('/Items/p1', { Id: 'p1', Name: 'Mix', Type: 'Playlist', UserData: { IsFavorite: false } });
+    await app.run(`openPlaylist('p1')`);
+    const heart = renderedButton(app.run(`$('sheetActions').innerHTML`), 'data-favorite');
+    const before = heart.innerHTML;
+    app.run(`$('libraryBody').innerHTML = 'unchanged'`);
+    app.click(heart);
+    await settle();
+    assert.equal(app.run(`$('toast').textContent`), "Couldn't change the favorite");
+    assert.equal(heart.disabled, false);
+    assert.equal(heart.innerHTML, before);
+    assert.equal(heart.title, 'Add to favorites');
+    assert.equal(app.run(`state.sheetPlaylist.UserData.IsFavorite`), false);
+    assert.equal(app.run(`$('libraryBody').innerHTML`), 'unchanged');
+  }
+});
+
+test('marking a playlist from a search result redraws the result behind the sheet', async () => {
+  let favorite = false;
+  const app = loadApp(({ url, method }) => {
+    if (url.includes('/FavoriteItems/p1')) { favorite = method === 'POST'; return null; }
+    if (url.includes('searchTerm=')) return playlistJson([{ Id: 'p1', Name: 'Mix', Type: 'Playlist', UserData: { IsFavorite: favorite } }]);
+    return null;
+  }, { lib: 'albums' });
+  app.respondWith('/Playlists/p1/Items', { Items: [] });
+  app.respondWith('/Items/p1', { Id: 'p1', Name: 'Mix', Type: 'Playlist', UserData: { IsFavorite: false } });
+  app.run(`$('search').value = 'mix'`);
+  await app.run(`loadLibrary()`);
+  assert.doesNotMatch(app.run(`$('libraryBody').innerHTML`), /class="fav"/);
+
+  await app.run(`openPlaylist('p1')`);
+  app.click(renderedButton(app.run(`$('sheetActions').innerHTML`), 'data-favorite'));
+  await settle();
+  assert.match(playlistCard(app.run(`$('libraryBody').innerHTML`), 'p1'), /class="fav"/);
+  const search = app.jellyfinCalls().filter(c => c.url.includes('searchTerm='));
+  assert.equal(search.length, 2);
+  assert.equal(new URL(search[1].url).searchParams.get('searchTerm'), 'mix');
+});
+
+test('the heart forgets its playlist when the sheet closes or shows something else', async () => {
+  const app = loadApp();
+  assert.equal(app.run(`state.sheetPlaylist`), null);
+  const playlist = `{ Id: 'p1', Name: 'Mix', Type: 'Playlist' }`;
+  app.run(`renderPlaylistSheet(${playlist}, [])`);
+  app.run(`closeSheet('detailSheet')`);
+  assert.equal(app.run(`state.sheetPlaylist`), null);
+  for (const open of [`openAlbum('a1')`, `openArtist('r1')`]) {
+    app.run(`renderPlaylistSheet(${playlist}, [])`);
+    await app.run(open);
+    assert.equal(app.run(`state.sheetPlaylist`), null, open);
+  }
+});
+
+test('sign-out closes the playlist sheet and forgets its playlist', async () => {
+  const app = loadApp();
+  app.run(`renderPlaylistSheet({ Id: 'p1', Name: 'Mix', Type: 'Playlist' }, [])`);
+  assert.equal(app.run(`$('detailSheet').classList.contains('hidden')`), false);
+  await app.run('logout()');
+  assert.equal(app.run(`$('detailSheet').classList.contains('hidden')`), true);
+  assert.equal(app.run(`state.sheetPlaylist`), null);
+});
+
+test('a favorite change answered after sign-out shows no toast and reloads nothing', async () => {
+  for (const answer of [
+    { ok: true, status: 200, json: async () => ({ IsFavorite: true }), text: async () => '' },
+    { ok: false, status: 500, json: async () => ({}), text: async () => '' },
+  ]) {
+    let pending = null;
+    const app = loadApp(({ url }) => (url.includes('/FavoriteItems/p1') ? (pending = deferred()).promise : null),
+      { lib: 'playlists' });
+    app.respondWith('/Playlists/p1/Items', { Items: [] });
+    app.respondWith('/Items/p1', { Id: 'p1', Name: 'Mix', Type: 'Playlist', UserData: { IsFavorite: false } });
+    await app.run(`openPlaylist('p1')`);
+    app.click(renderedButton(app.run(`$('sheetActions').innerHTML`), 'data-favorite'));
+    await app.run('logout()');
+    app.calls.length = 0;
+    app.run(`$('toast').textContent = ''`);
+    pending.resolve(answer);
+    await settle();
+    assert.equal(app.run(`$('toast').textContent`), '');
+    assert.deepEqual(app.calls, []);
+  }
+});
+
+test('a translation with quotes cannot break the heart\'s markup', async () => {
+  const app = loadApp();
+  app.run(`tr = text => text === 'Add to favorites' ? 'Ajouter aux "favoris" <3' : text`);
+  app.run(`renderPlaylistSheet({ Id: 'p1', Name: 'Mix', Type: 'Playlist' }, [])`);
+  const heart = renderedButton(app.run(`$('sheetActions').innerHTML`), 'data-favorite');
+  assert.equal(heart.title, 'Ajouter aux &quot;favoris&quot; &lt;3');
+  assert.match(heart.innerHTML, /<span class="sr-only">Ajouter aux &quot;favoris&quot; &lt;3<\/span>/);
+});
+
 test('a playlist keeps its own order, also when the TV opens it, and skips videos', async () => {
   const app = loadApp();
   app.respondWith('/Items/p1', { Id: 'p1', Name: 'Mix', Type: 'Playlist' });
@@ -1113,4 +1347,117 @@ test('a slow artist request does not replace the album opened afterward', async 
   await pendingArtist;
   assert.equal(app.run(`$('sheetTitle').textContent`), 'Record');
   assert.equal(app.run(`$('sheetBanner').src`), undefined);
+});
+
+test('the idle card offers to open Aura on the TV when the bridge can launch it', () => {
+  const app = loadApp();
+  const hidden = () => app.run(`$('btnOpenAura').classList.contains('hidden')`);
+  app.run(`state.np = null; renderNowPlaying()`);
+  assert.equal(hidden(), true, 'no ADB on the bridge: nothing to press');
+
+  app.run(`state.adbConfigured = true; state.target = state.sessions[0]; renderNowPlaying()`);
+  assert.equal(hidden(), false);
+  assert.equal(app.run(`$('btnOpenAura').textContent`), 'Open Aura on the TV');
+
+  // Another kind of target (a Cast device): ADB would open Aura on a different screen.
+  app.run(`state.target = { kind: 'cast', key: 'cast:k', label: 'Kitchen' }; renderNowPlaying()`);
+  assert.equal(hidden(), true);
+  app.run(`state.target = state.sessions[0]`);
+
+  // With AURA_LINK set, ADB_SERIAL is the linked TV: another Aura TV would see a different screen open.
+  app.run(`state.target = state.sessions[1]; renderNowPlaying()`);
+  assert.equal(hidden(), true);
+  // Without AURA_LINK there is no way to tell, and ADB_SERIAL is taken as the TV.
+  app.run(`state.link.address = ''; renderNowPlaying()`);
+  assert.equal(hidden(), false);
+  app.run(`state.link.address = '192.168.1.50:8099'; state.target = state.sessions[0]`);
+
+  // Aura not running at all: the existing Start card takes over.
+  app.run(`state.sessions = []; renderNowPlaying()`);
+  assert.equal(hidden(), true);
+  assert.equal(app.run(`$('npLaunch').classList.contains('hidden')`), false);
+
+  // Something playing: no idle card, no button.
+  app.run(`state.sessions = [{ kind: 'aura', key: 'aura:s1', sessionId: 's1', raw: {} }];
+    state.np = { item: { Name: 'Song' }, positionTicks: 0, paused: false }; renderNowPlaying()`);
+  assert.equal(hidden(), true);
+});
+
+test('switching to a Cast target hides the open button before the next poll', () => {
+  const app = loadApp();
+  const hidden = () => app.run(`$('btnOpenAura').classList.contains('hidden')`);
+  app.run(`state.adbConfigured = true; state.target = state.sessions[0];
+    state.np = null; renderNowPlaying()`);
+  assert.equal(hidden(), false);
+  app.run(`state.castTargets = [{ kind: 'cast', key: 'cast:k', label: 'Kitchen' }]; selectTarget('cast:k')`);
+  assert.equal(hidden(), true);
+});
+
+test('opening Aura from the idle card launches it, and a refusal says why', async () => {
+  let refuse = false;
+  const app = loadApp(({ url }) => url.endsWith('/api/launch') && refuse
+    ? { ok: false, status: 503, text: async () => '{"detail":"ADB_SERIAL is not configured"}' } : null);
+  await new Promise(resolve => setImmediate(resolve)); // let the startup /api/config answer first
+  app.run(`state.adbConfigured = true; state.target = state.sessions[0]; state.np = null`);
+  await app.run('openAura()');
+  assert.deepEqual(app.calls.map(c => [new URL(c.url).pathname, c.method]), [['/api/launch', 'POST']]);
+  assert.equal(app.run(`$('toast').textContent`), 'Aura starting…');
+
+  refuse = true;
+  await app.run('openAura()');
+  assert.equal(app.run(`$('toast').textContent`), 'Could not start Aura — ADB_SERIAL is not configured');
+  assert.equal(app.run(`$('btnOpenAura').disabled`), false);
+});
+
+test('the open button does nothing once the target is a TV that ADB does not reach', async () => {
+  const app = loadApp();
+  await new Promise(resolve => setImmediate(resolve));
+  app.run(`state.adbConfigured = true; state.np = null; state.target = state.sessions[1]`);
+  await app.run('openAura()');
+  assert.deepEqual(app.calls, []);
+  assert.equal(app.run(`$('btnOpenAura').classList.contains('hidden')`), true);
+  app.run(`state.target = { kind: 'cast', key: 'cast:k', label: 'Kitchen' }`);
+  await app.run('openAura()');
+  assert.deepEqual(app.calls, []);
+});
+
+test('a launch error that is not JSON is shown as sent', async () => {
+  const app = loadApp(({ url }) => url.endsWith('/api/launch')
+    ? { ok: false, status: 502, text: async () => 'Bad Gateway' } : null);
+  await new Promise(resolve => setImmediate(resolve)); // let the startup /api/config answer first
+  app.run(`state.adbConfigured = true; state.target = state.sessions[0]; state.np = null`);
+  await app.run('openAura()');
+  assert.equal(app.run(`$('toast').textContent`), 'Could not start Aura — Bad Gateway');
+});
+
+test('with AURA_LINK configured, the open button waits until the link address is known', async () => {
+  const app = loadApp();
+  await new Promise(resolve => setImmediate(resolve)); // let the startup /api/config answer first
+  const hidden = () => app.run(`$('btnOpenAura').classList.contains('hidden')`);
+  app.run(`state.adbConfigured = true; state.auraConfigured = true; state.link.address = '';
+    state.link.loaded = false; state.target = state.sessions[1]; state.np = null; renderNowPlaying()`);
+  assert.equal(hidden(), true, 'a TV that may not be the linked one');
+  await app.run('openAura()');
+  assert.deepEqual(app.calls, []);
+
+  // /api/aura/paired answers: the linked TV gets its button without waiting for a poll.
+  app.run(`state.target = state.sessions[0]`);
+  await app.run('loadLink()');
+  assert.equal(hidden(), false);
+  app.run(`state.target = state.sessions[1]; renderNowPlaying()`);
+  assert.equal(hidden(), true);
+});
+
+test('a launch error from before a new sign-in is not shown', async () => {
+  let finish;
+  const app = loadApp(({ url }) => url.endsWith('/api/launch')
+    ? new Promise(resolve => { finish = resolve; }) : null);
+  await new Promise(resolve => setImmediate(resolve));
+  app.run(`state.adbConfigured = true; state.target = state.sessions[0]; state.np = null; toast('')`);
+  const opening = app.run('openAura()');
+  await new Promise(resolve => setImmediate(resolve));
+  app.run(`authEpoch++; state.launching = false; state.launchError = 'old session'`);
+  finish({ ok: false, status: 503, text: async () => '{"detail":"too late"}' });
+  await opening;
+  assert.equal(app.run(`$('toast').textContent`), '');
 });
