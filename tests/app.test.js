@@ -683,6 +683,24 @@ test('the favorites-first list keeps the 200-playlist limit', async () => {
   assert.equal(order.at(-1), 'p198');
 });
 
+test('a library load that finishes late cannot replace a newer one', async () => {
+  for (const answer of [playlistJson([{ Id: 'old', Name: 'Old' }]), Promise.reject(new TypeError('Failed to fetch'))]) {
+    answer.catch?.(() => {});
+    const first = deferred();
+    let calls = 0;
+    const app = loadApp(({ url }) => (url.includes('IncludeItemTypes=MusicAlbum')
+      ? (++calls === 1 ? first.promise : playlistJson([{ Id: 'new', Name: 'New' }]))
+      : null), { lib: 'albums' });
+    const stale = app.run(`loadLibrary()`);
+    await app.run(`loadLibrary()`);
+    first.resolve(answer);
+    await stale;
+    const html = app.run(`$('libraryBody').innerHTML`);
+    assert.match(html, /data-album="new"/);
+    assert.doesNotMatch(html, /data-album="old"|Library unavailable/);
+  }
+});
+
 test('the Playlists tab says the library is unavailable when either request fails', async () => {
   for (const failing of ['Filters=IsFavorite', 'all']) {
     for (const failure of [

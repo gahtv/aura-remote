@@ -69,6 +69,8 @@ const state = {
   sheetTracks: [],
   // The Jellyfin playlist the detail sheet shows, which its heart marks; null otherwise.
   sheetPlaylist: null,
+  // Bumped by every loadLibrary(): an older call that finishes late is dropped.
+  libraryRequest: 0,
   timer: null,
 };
 
@@ -905,6 +907,8 @@ function refreshBadges() {
 /* ---------------- library ---------------- */
 
 async function loadLibrary() {
+  const request = ++state.libraryRequest;
+  const current = () => request === state.libraryRequest;
   const body = $('libraryBody');
   const term = $('search').value.trim();
   body.innerHTML = `<div class="muted small" style="padding:8px 4px">${tr('Loading…')}</div>`;
@@ -929,12 +933,18 @@ async function loadLibrary() {
   try {
     if (!term && state.lib === 'playlists') {
       const [favoriteRes, allRes] = await Promise.all([api(`${url}&Filters=IsFavorite`), api(url)]);
+      if (!current()) return;
       if (!favoriteRes.ok || !allRes.ok) { body.innerHTML = `<div class="muted small">${tr('Library unavailable.')}</div>`; return; }
-      return renderPlaylistGrid(favoritesFirst((await favoriteRes.json()).Items || [], (await allRes.json()).Items || []));
+      const favorites = (await favoriteRes.json()).Items || [];
+      const all = (await allRes.json()).Items || [];
+      if (!current()) return;
+      return renderPlaylistGrid(favoritesFirst(favorites, all));
     }
     const res = await api(url);
+    if (!current()) return;
     if (!res.ok) { body.innerHTML = `<div class="muted small">${tr('Library unavailable.')}</div>`; return; }
     const items = (await res.json()).Items || [];
+    if (!current()) return;
     if (term) return renderSearch(items);
     if (state.lib === 'artists') return renderArtistList(items);
     if (state.lib === 'playlists') return renderPlaylistGrid(items);
@@ -942,7 +952,7 @@ async function loadLibrary() {
     if (state.lib === 'recent') return renderTrackList(items, tr('Nothing played yet.'));
     return renderAlbumGrid(items);
   } catch {
-    body.innerHTML = `<div class="muted small">${tr('Library unavailable.')}</div>`;
+    if (current()) body.innerHTML = `<div class="muted small">${tr('Library unavailable.')}</div>`;
   }
 }
 
