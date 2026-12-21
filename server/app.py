@@ -808,7 +808,22 @@ def aura_navigate(req: NavigateRequest):
     return {"ok": True, "screen": req.screen, "itemId": req.itemId}
 
 
+class _RevalidatedStaticFiles(StaticFiles):
+    """The PWA's files carry no version in their names, so browsers must ask again.
+
+    Without Cache-Control a browser guesses how long to reuse a file and can pair
+    a cached index.html with a newer app.js after an update; app.js then fails on a
+    missing element and the page stays on its sign-in screen. "no-cache" still lets
+    it reuse a file, after a cheap 304 revalidation against the ETag.
+    """
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 # Serve the PWA. Mounted last so /api routes win.
 _web = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 if os.path.isdir(_web):
-    app.mount("/", StaticFiles(directory=_web, html=True), name="web")
+    app.mount("/", _RevalidatedStaticFiles(directory=_web, html=True), name="web")
