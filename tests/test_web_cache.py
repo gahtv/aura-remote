@@ -22,6 +22,7 @@ async def test_the_web_app_is_revalidated_on_every_load(path):
         # The ETag still saves the download: a revalidation answers 304.
         again = await client.get(path, headers={"If-None-Match": res.headers["etag"]})
         assert again.status_code == 304
+        assert again.headers["cache-control"] == "no-cache"
 
 
 async def test_api_responses_keep_their_own_headers():
