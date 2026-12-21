@@ -192,7 +192,19 @@ async def test_smart_playlist_requests_carry_the_token_their_owner_was_checked_a
     monkeypatch.setattr(bridge, "_aura_request", aura_request)
     async with client("owner") as owner:
         await owner.post("/api/aura/pair", json={"name": "Phone"})
+
+        # Another account pairs right after the owner check passed, before Aura is asked.
+        session_user_id = bridge._session_user_id
+
+        def checked_then_repaired(request):
+            user = session_user_id(request)
+            bridge._set_pairing("guest-token", "u-guest")
+            return user
+
+        monkeypatch.setattr(bridge, "_session_user_id", checked_then_repaired)
         assert (await owner.get("/api/aura/smart-playlists")).status_code == 200
+    assert bridge._AURA_TOKEN == "guest-token"
+    # The owner's request went out with the token it was checked against, not the guest's.
     assert sent[-1] == "new-token"
 
 
