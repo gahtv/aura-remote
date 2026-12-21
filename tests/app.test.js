@@ -637,6 +637,9 @@ function renderedButton(html, attribute) {
 
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(done => setImmediate(done)); };
 
+// The markup of one playlist card, up to the next card.
+const playlistCard = (html, id) => html.match(new RegExp(`data-playlist="${id}">(?:(?!data-playlist=)[\\s\\S])*`))?.[0] ?? '';
+
 const playlistJson = items => ({ ok: true, status: 200, json: async () => ({ Items: items }), text: async () => '' });
 
 test('favorite playlists come first, then the rest by name, also after one is un-marked', async () => {
@@ -652,7 +655,12 @@ test('favorite playlists come first, then the rest by name, also after one is un
 
   const order = [...app.run(`$('libraryBody').innerHTML`).matchAll(/data-playlist="([^"]+)"/g)].map(m => m[1]);
   assert.deepEqual(order, ['jazz', 'ambient', 'rock']);
-  assert.match(app.run(`$('libraryBody').innerHTML`), /data-playlist="jazz">[\s\S]*?class="fav"/);
+  const grid = app.run(`$('libraryBody').innerHTML`);
+  assert.match(playlistCard(grid, 'jazz'), /class="fav"/);
+  for (const id of ['ambient', 'rock']) {
+    assert.ok(playlistCard(grid, id), id);
+    assert.doesNotMatch(playlistCard(grid, id), /class="fav"/, id);
+  }
   const requests = app.jellyfinCalls().map(c => new URL(c.url).searchParams);
   assert.equal(requests.length, 2);
   for (const params of requests) {
@@ -673,6 +681,24 @@ test('the favorites-first list keeps the 200-playlist limit', async () => {
   assert.equal(order.length, 200);
   assert.deepEqual(order.slice(0, 2), ['zed', 'p000']);
   assert.equal(order.at(-1), 'p198');
+});
+
+test('the Playlists tab says the library is unavailable when either request fails', async () => {
+  for (const failing of ['Filters=IsFavorite', 'all']) {
+    for (const failure of [
+      () => ({ ok: false, status: 500, json: async () => ({}), text: async () => '' }),
+      () => { throw new TypeError('Failed to fetch'); },
+    ]) {
+      const app = loadApp(({ url }) => {
+        if (!url.includes('IncludeItemTypes=Playlist')) return null;
+        const favorites = url.includes('Filters=IsFavorite');
+        if ((failing === 'all') !== favorites) return failure();
+        return playlistJson([{ Id: 'p1', Name: 'Mix', UserData: { IsFavorite: true } }]);
+      }, { lib: 'playlists' });
+      await app.run(`loadLibrary()`);
+      assert.equal(app.run(`$('libraryBody').innerHTML`), '<div class="muted small">Library unavailable.</div>', failing);
+    }
+  }
 });
 
 test('the heart in the playlist sheet marks and unmarks the playlist', async () => {
@@ -747,7 +773,7 @@ test('marking a playlist from a search result redraws the result behind the shee
   await app.run(`openPlaylist('p1')`);
   app.click(renderedButton(app.run(`$('sheetActions').innerHTML`), 'data-favorite'));
   await settle();
-  assert.match(app.run(`$('libraryBody').innerHTML`), /data-playlist="p1">[\s\S]*?class="fav"/);
+  assert.match(playlistCard(app.run(`$('libraryBody').innerHTML`), 'p1'), /class="fav"/);
   const search = app.jellyfinCalls().filter(c => c.url.includes('searchTerm='));
   assert.equal(search.length, 2);
   assert.equal(new URL(search[1].url).searchParams.get('searchTerm'), 'mix');
