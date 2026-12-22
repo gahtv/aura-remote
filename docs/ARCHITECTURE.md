@@ -77,6 +77,7 @@ tests/
   lyrics.test.js          Unit tests for LRC, enhanced LRC, TTML, Jellyfin cues, karaoke spans
   routing.test.js         Unit tests for host canonicalization, NAT matching, route selection
   test_cast_discovery.py  Pytest suite for Cast mDNS + static discovery and caching
+  test_smart_playlists.py Pytest suite for smart-playlist owner isolation and pairing persistence
   test_web_cache.py       Pytest: the PWA files are served with Cache-Control: no-cache
 ```
 
@@ -128,7 +129,18 @@ Three credentials exist in the system, and none is shared with the wrong party:
 3. **Aura pairing token** — minted only when someone approves the on-TV prompt (`POST
    /api/aura/pair` → Aura's `POST /pair/request`). Persisted in Aura's app preferences and on
    the bridge in `AURA_TOKEN_FILE` (default `/data/aura_token`, mode `0600`). It never leaves
-   the bridge, so browsers cannot read or replay it.
+   the bridge, so browsers cannot read or replay it. The Jellyfin user who asked for the pairing
+   is recorded with it in `AURA_OWNER_FILE` (default `/data/aura_owner`), or named by
+   `AURA_OWNER`. Aura's smart playlists are built from the TV account's favorites and plays, and
+   the mirror link does not say who is signed in on the TV, so only that user gets them. A token
+   paired before owners were recorded serves them to no one until `AURA_OWNER` names the user or
+   the TV is paired again (remove `AURA_TOKEN_FILE`). Pairings are saved one at a time, each
+   token bound to the account that received it, and a bridge session from before user ids were
+   recorded is refused, so the PWA renews it with its Jellyfin token. The bridge checks the owner
+   from memory, where the token and its owner change together, and asks Aura with the very token
+   it checked. On disk the owner is written first; if that write fails the new token stays in
+   memory only, so a restart never pairs a token whose owner was lost with `AURA_OWNER` (it finds
+   the previous token, which Aura refuses: pair again).
 
 ### Revoking access
 
@@ -170,6 +182,7 @@ See [PROTOCOL.md](PROTOCOL.md) for Aura's port-8099 contract behind these endpoi
 | `GET` | `/api/aura/paired` | — | Whether the bridge holds a pairing token, plus `AURA_LINK`. |
 | `POST` | `/api/aura/pair` | `{name}` | Requests pairing on the TV; blocks up to 100 s while the 90 s TV prompt is open. |
 | `GET` | `/api/aura/state` | — | Proxies Aura's screen, playback, lyrics-face, and queue snapshot. |
+| `GET` | `/api/aura/smart-playlists` | `?id=` optional | Aura's own rule-based playlists; with `id`, the tracks of one. Empty with an Aura that has none. `403` for any user but the one who paired the TV. |
 | `POST` | `/api/aura/control` | `{action, position?, index?, on?, mode?}` | Proxies semantic playback controls (`play`, `pause`, `playpause`, `next`, `prev`, `seek`, `skip`, `shuffle`, `repeat`). |
 | `POST` | `/api/aura/navigate` | `{screen, itemId?}` | Moves Aura to a screen or item detail view. |
 | `POST` | `/api/aura/input` | `{key}` | Dispatches in-app D-pad keys (`up`, `down`, `left`, `right`, `center` → `select`, `back`, `home`, `playpause`). |
@@ -203,6 +216,13 @@ marked deprecated in `/docs`.
   changes do not pull the user away.
 - **Stale-request guards** — async detail sheet loads (`detailRequest`), login/Quick Connect
   attempts, and sign-out epochs (`authEpoch`) ignore late responses from superseded requests.
+  No bridge request leaves before the signed-in account's bridge login has set its cookie, so a
+  cookie left by an earlier account whose sign-out did not reach the bridge is never used.
+  Sign-out also closes the detail and device sheets.
+- **Smart playlists and targets** — they are asked for only while the linked TV is the target;
+  a remembered target that the picker has not found yet is not assumed to be the linked TV. A
+  mirror `401` (the TV no longer accepts the pairing) drops them, and the first answer after it
+  (paired again, maybe from another device) loads them again.
 - **Queue cap** — playing from a track row or jumping in a long Jellyfin queue sends at most
   200 tracks per request, sliced around the tapped track so playback starts immediately.
 

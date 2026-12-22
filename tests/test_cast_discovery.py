@@ -24,7 +24,7 @@ async def client(monkeypatch):
     monkeypatch.setattr(bridge, "_cache_at", 0.0)
     monkeypatch.setattr(bridge, "_discovery", None)
     monkeypatch.setattr(bridge, "STATIC_TARGETS", [])
-    monkeypatch.setattr(bridge, "_sessions", {"test": {"created": bridge.time.time()}})
+    monkeypatch.setattr(bridge, "_sessions", {"test": {"created": bridge.time.time(), "userId": "u-test"}})
     monkeypatch.setattr(bridge.pychromecast.discovery, "stop_discovery", Mock())
     with ThreadPoolExecutor(max_workers=1) as executor:
         monkeypatch.setattr(bridge, "_discovery_executor", executor)

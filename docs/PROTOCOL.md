@@ -48,7 +48,8 @@ Parameters are passed as URL query strings, not JSON bodies.
 - `screen` is one of `home`, `artists`, `albums`, `tracks`, `playlists`, `search`, `settings`,
   `nowplaying`, `queue`, `collection`, `artist`. Aura's genre screens publish as `albums` and
   have no separate remote route.
-- `itemId` is set only for `collection` and `artist`. `title` is currently always `null`.
+- `itemId` is set only for `collection` and `artist`. It is a Jellyfin id, except for a smart playlist
+  open on the TV, where `collection` carries its `smart:<id>` (see below). `title` is currently always `null`.
 - With no player bound yet, `playing` is `false`, positions are `0`, and `track*` metadata may
   be `null`.
 - `lyrics` is `true` when Now Playing is showing the lyrics face rather than artwork — this is
@@ -56,10 +57,25 @@ Parameters are passed as URL query strings, not JSON bodies.
 - `repeat`: `0` none, `1` one, `2` all. `queue` is capped at 300 entries; `queueIndex` is the
   player's real index and can point past the returned list.
 
+### `GET /smart-playlists` and `GET /smart-playlists?id=<id>`
+
+Playlists made of rules, which exist only in Aura. Only Aura versions that have them answer; the others
+return `404`, which the bridge turns into an empty list.
+
+```json
+{ "playlists": [{ "id": "smart:favorites", "name": "Favourites", "covers": [{ "itemId": "…", "tag": "…" }] }] }
+{ "id": "smart:favorites", "name": "Favourites", "tracks": [{ "id": "…", "title": "Vanessa", "artist": "…" }] }
+```
+
+Track and cover ids are Jellyfin's. The rules are evaluated on every request, so a random playlist changes
+order each time: play the list you showed. An unknown id returns `404`, a library index that is not ready `503`.
+
 ### `POST /navigate?screen=<name>&itemId=<id>`
 
 Moves the TV. `screen` uses the same vocabulary as above (default `home`); `itemId` is required
-for `collection`/`artist`, which Aura resolves from Jellyfin before opening. Root destinations
+for `collection`/`artist`, which Aura resolves from Jellyfin before opening. For `collection` it
+may also be a smart playlist's `smart:<id>`, which Aura opens from its own rules; versions without
+smart playlists ignore it. Root destinations
 (library tabs, `search`, `settings`) replace the back stack; `nowplaying` and `queue` push onto
 it. Always returns `204` to acknowledge enqueueing — an unknown screen or an item screen
 without a valid `itemId` is ignored downstream.

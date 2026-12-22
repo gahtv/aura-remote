@@ -7,7 +7,7 @@ Personal project, but PRs are welcome. Ground rules:
 
   ```bash
   node --test tests/*.test.js
-  server/.venv/bin/python -m pytest tests/test_cast_discovery.py
+  server/.venv/bin/python -m pytest tests/
   ```
 
 - **No build step in `server/web/`.** Keep the UI plain HTML, CSS, and vanilla JavaScript.

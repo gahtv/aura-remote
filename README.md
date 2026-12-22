@@ -91,6 +91,9 @@ phone reads its live state, browses the library, and sends it commands.
   Jellyfin logos, banners (falling back to backdrops), bios (tap to expand), albums, and top
   tracks. Tracks without their own cover inherit their album art, and missing covers use a
   tonal placeholder.
+- **Smart playlists** — with an Aura that has them, its own rule-based playlists appear in the
+  **Playlists** tab of the linked TV and play exactly the tracks the sheet lists. Hidden
+  otherwise.
 - **Play from any row** — tapping a track in an album, artist, or playlist queues the rest of
   the list around your pick (up to 200 tracks per request).
 - **ATMOS badges** — marks albums and tracks with an `eac3` stream carrying a `JOC` or
@@ -176,6 +179,8 @@ Nothing is hardcoded, and each feature reports itself as unconfigured until set
 | `BRIDGE_PORT` | No | Host port for the UI and API (default `8100`). |
 | `AURA_TOKEN_FILE` | No | Path to store the Aura pairing token (default `/data/aura_token`). |
 | `AURA_TOKEN` | No | Static pairing token to use instead of `AURA_TOKEN_FILE` (skips pairing; not saved). |
+| `AURA_OWNER_FILE` | No | Path to store which Jellyfin user paired the TV (default `/data/aura_owner`). Only that user sees Aura's smart playlists. |
+| `AURA_OWNER` | No | Jellyfin user id that sees Aura's smart playlists when no pairing through the bridge recorded one, as with `AURA_TOKEN`. |
 | `AURA_ACTIVITY` | No | Android activity started by `/api/launch` (default `com.hans.aura/.MainActivity`). |
 | `SESSIONS_FILE` | No | Path to store bridge sessions (default `/data/sessions.json`). |
 
@@ -203,7 +208,7 @@ Run the test suites (Node 18+ for web tests, Python + dev requirements for bridg
 ```bash
 node --test tests/*.test.js
 server/.venv/bin/python -m pip install -r server/requirements-dev.txt
-server/.venv/bin/python -m pytest tests/test_cast_discovery.py
+server/.venv/bin/python -m pytest tests/
 ```
 
 | Read next | |
